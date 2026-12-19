@@ -37,7 +37,7 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.6';
+const APP_VERSION = '2.7';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -208,10 +208,10 @@ function Slider({label, value, min, max, onChange, color, textColor, subColor}: 
         {...responder.panHandlers}
         onLayout={e => { widthRef.current = Math.max(1, e.nativeEvent.layout.width); }}
         style={{height: 36, justifyContent: 'center', direction: 'ltr'}} hitSlop={{top: 8, bottom: 8}}>
-        <View style={{height: 6, borderRadius: 3, backgroundColor: '#D9E5E1', overflow: 'hidden'}}>
+        <View pointerEvents="none" style={{height: 6, borderRadius: 3, backgroundColor: '#D9E5E1', overflow: 'hidden'}}>
           <View style={{width: `${ratio * 100}%`, height: 6, backgroundColor: color}} />
         </View>
-        <View style={{
+        <View pointerEvents="none" style={{
           position: 'absolute', left: `${ratio * 100}%`, marginLeft: -11,
           width: 22, height: 22, borderRadius: 11, backgroundColor: color,
           borderWidth: 3, borderColor: '#fff', elevation: 3,
@@ -223,22 +223,24 @@ function Slider({label, value, min, max, onChange, color, textColor, subColor}: 
 
 function DrawingPad({strokes, setStrokes, color, bg}: any) {
   const [size, setSize] = useState({width: 1, height: 1});
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   const current = useRef<number[][]>([]);
   const responder = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: e => {
       const point = [
-        Math.max(0, Math.min(1, e.nativeEvent.locationX / size.width)),
-        Math.max(0, Math.min(1, e.nativeEvent.locationY / size.height)),
+        Math.max(0, Math.min(1, e.nativeEvent.locationX / Math.max(1, sizeRef.current.width))),
+        Math.max(0, Math.min(1, e.nativeEvent.locationY / Math.max(1, sizeRef.current.height))),
       ];
       current.current = [point];
       setStrokes((prev: number[][][]) => [...prev, current.current]);
     },
     onPanResponderMove: e => {
       const point = [
-        Math.max(0, Math.min(1, e.nativeEvent.locationX / size.width)),
-        Math.max(0, Math.min(1, e.nativeEvent.locationY / size.height)),
+        Math.max(0, Math.min(1, e.nativeEvent.locationX / Math.max(1, sizeRef.current.width))),
+        Math.max(0, Math.min(1, e.nativeEvent.locationY / Math.max(1, sizeRef.current.height))),
       ];
       current.current = [...current.current, point];
       setStrokes((prev: number[][][]) => [...prev.slice(0, -1), current.current]);
@@ -264,36 +266,98 @@ function DrawingPad({strokes, setStrokes, color, bg}: any) {
 
 function CornerEditor({uri, corners, setCorners, color}: any) {
   const [size, setSize] = useState({width: 1, height: 1});
+  const [imgAspect, setImgAspect] = useState(0.78);
   const [drag, setDrag] = useState(-1);
-  const move = (e: any) => {
-    if (drag < 0) return;
-    const x = Math.max(0, Math.min(1, e.nativeEvent.locationX / size.width));
-    const y = Math.max(0, Math.min(1, e.nativeEvent.locationY / size.height));
-    setCorners((prev: number[][]) => prev.map((c, i) => i === drag ? [x, y] : c));
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const cornersRef = useRef(corners);
+  cornersRef.current = corners;
+  const setRef = useRef(setCorners);
+  setRef.current = setCorners;
+  const dragRef = useRef(-1);
+  const offsetRef = useRef([0, 0]);
+
+  useEffect(() => {
+    let alive = true;
+    Image.getSize(uri, (w, h) => {
+      if (alive && w > 0 && h > 0) setImgAspect(Math.max(0.45, Math.min(1.9, w / h)));
+    }, () => {});
+    return () => { alive = false; };
+  }, [uri]);
+
+  const clampCorner = (idx: number, x: number, y: number, all: number[][]) => {
+    const gap = 0.06;
+    let cx = Math.max(0, Math.min(1, x));
+    let cy = Math.max(0, Math.min(1, y));
+    // منع تقاطع الزوايا وانقلاب الشكل: كل زاوية تبقى في ربعها بالنسبة لجاراتها
+    if (idx === 0) { cx = Math.min(cx, all[1][0] - gap, all[3][0] + 0.35); cy = Math.min(cy, all[3][1] - gap, all[1][1] + 0.35); }
+    if (idx === 1) { cx = Math.max(cx, all[0][0] + gap, all[2][0] - 0.35); cy = Math.min(cy, all[2][1] - gap, all[0][1] + 0.35); }
+    if (idx === 2) { cx = Math.max(cx, all[3][0] + gap, all[1][0] - 0.35); cy = Math.max(cy, all[1][1] + gap, all[3][1] - 0.35); }
+    if (idx === 3) { cx = Math.min(cx, all[2][0] - gap, all[0][0] + 0.35); cy = Math.max(cy, all[0][1] + gap, all[2][1] - 0.35); }
+    return [Math.max(0, Math.min(1, cx)), Math.max(0, Math.min(1, cy))];
   };
+
+  const responder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: e => {
+      const {width, height} = sizeRef.current;
+      const tx = e.nativeEvent.locationX / Math.max(1, width);
+      const ty = e.nativeEvent.locationY / Math.max(1, height);
+      // أقرب زاوية لمنطقة اللمس الكبيرة حولها
+      let best = -1; let bestDist = 1e9;
+      cornersRef.current.forEach((c: number[], i: number) => {
+        const dx = (c[0] - tx) * width; const dy = (c[1] - ty) * height;
+        const d = dx * dx + dy * dy;
+        if (d < bestDist) { bestDist = d; best = i; }
+      });
+      if (best < 0 || bestDist > 90 * 90) { dragRef.current = -1; return; }
+      dragRef.current = best;
+      // حفظ إزاحة الإصبع عن الزاوية حتى لا تقفز عند بدء السحب
+      offsetRef.current = [cornersRef.current[best][0] - tx, cornersRef.current[best][1] - ty];
+      setDrag(best);
+    },
+    onPanResponderMove: e => {
+      const idx = dragRef.current;
+      if (idx < 0) return;
+      const {width, height} = sizeRef.current;
+      const tx = e.nativeEvent.locationX / Math.max(1, width) + offsetRef.current[0];
+      const ty = e.nativeEvent.locationY / Math.max(1, height) + offsetRef.current[1];
+      setRef.current((prev: number[][]) => {
+        const next = clampCorner(idx, tx, ty, prev);
+        if (Math.abs(next[0] - prev[idx][0]) < 0.0004 && Math.abs(next[1] - prev[idx][1]) < 0.0004) return prev;
+        return prev.map((c, i) => i === idx ? next : c);
+      });
+    },
+    onPanResponderRelease: () => { dragRef.current = -1; setDrag(-1); },
+    onPanResponderTerminate: () => { dragRef.current = -1; setDrag(-1); },
+  })).current;
+
   const pts = corners.map((c: number[]) => `${c[0] * size.width},${c[1] * size.height}`).join(' ');
+  const magLeft = drag >= 0 && corners[drag][0] > 0.5;
   return (
     <View>
       <View
+        {...responder.panHandlers}
         onLayout={e => setSize({width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height})}
-        onTouchMove={move} onTouchEnd={() => setDrag(-1)}
-        style={{width: '100%', aspectRatio: 0.78, borderRadius: 16, overflow: 'hidden', backgroundColor: '#111'}}>
-        <Image source={{uri}} style={{width: '100%', height: '100%'}} resizeMode="stretch" />
-        <Svg style={{position: 'absolute', width: '100%', height: '100%'}}>
+        style={{width: '100%', aspectRatio: imgAspect, maxHeight: 460, borderRadius: 16, overflow: 'hidden', backgroundColor: '#111', direction: 'ltr'}}>
+        <View pointerEvents="none" style={{position: 'absolute', width: '100%', height: '100%'}}><Image source={{uri}} style={{width: '100%', height: '100%'}} resizeMode="stretch" /></View>
+        <Svg pointerEvents="none" style={{position: 'absolute', width: '100%', height: '100%'}}>
           <Polyline points={pts + ' ' + pts.split(' ')[0]} fill="rgba(11,155,126,0.14)" stroke={color} strokeWidth={2.5} />
         </Svg>
         {corners.map((c: number[], i: number) => (
-          <View key={i}
-            onTouchStart={() => setDrag(i)}
-            style={{position: 'absolute', left: c[0] * size.width - 22, top: c[1] * size.height - 22,
-              width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center'}}>
-            <View style={{width: 22, height: 22, borderRadius: 11, backgroundColor: color,
+          <View key={i} pointerEvents="none"
+            style={{position: 'absolute', left: c[0] * size.width - 26, top: c[1] * size.height - 26,
+              width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: drag === i ? 'rgba(255,255,255,0.25)' : 'transparent'}}>
+            <View style={{width: drag === i ? 26 : 22, height: drag === i ? 26 : 22, borderRadius: 13, backgroundColor: color,
               borderWidth: 3, borderColor: '#fff', elevation: 4}} />
           </View>
         ))}
       </View>
       {drag >= 0 ? (
-        <View style={{position: 'absolute', top: -8, alignSelf: 'center', width: 110, height: 110,
+        <View pointerEvents="none" style={{position: 'absolute', top: -8, left: magLeft ? 8 : undefined, right: magLeft ? undefined : 8, width: 110, height: 110,
           borderRadius: 55, overflow: 'hidden', borderWidth: 3, borderColor: color, backgroundColor: '#000', elevation: 8}}>
           <Image source={{uri}} resizeMode="stretch"
             style={{position: 'absolute', width: size.width * 2.4, height: size.height * 2.4,
