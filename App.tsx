@@ -9,6 +9,17 @@ import Svg, {Circle, Path, Polyline, Rect} from 'react-native-svg';
 
 I18nManager.allowRTL(true);
 const Native = NativeModules.ScanNative;
+const APP_VERSION = '2.1';
+const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
+function compareVersions(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
 const {width: W} = Dimensions.get('window');
 
 type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean};
@@ -226,6 +237,53 @@ export default function App() {
     setToast(msg);
     setTimeout(() => setToast(''), 2600);
   }, []);
+
+  const checkForUpdates = useCallback(async (manual: boolean) => {
+    try {
+      if (manual) setBusy('جارٍ التحقق من التحديثات…');
+      const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+        headers: {Accept: 'application/vnd.github+json'},
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const rel: any = await res.json();
+      const latest = String(rel.tag_name || '').replace(/^v/i, '');
+      const asset = (rel.assets || []).find((a: any) => String(a.name || '').toLowerCase().endsWith('.apk'));
+      setBusy('');
+      if (latest && compareVersions(latest, APP_VERSION) > 0 && asset?.browser_download_url) {
+        const notes = String(rel.body || '').trim().slice(0, 600);
+        Alert.alert(
+          `تحديث جديد ${latest}`,
+          `إصدارك الحالي ${APP_VERSION}. يوجد إصدار أحدث ${latest} على GitHub.${notes ? '\n\n' + notes : ''}`,
+          [
+            {text: 'لاحقًا', style: 'cancel'},
+            {text: 'تحديث الآن', onPress: async () => {
+              setBusy('جارٍ تنزيل التحديث…');
+              try {
+                const r = await Native.downloadAndInstallUpdate(asset.browser_download_url, asset.name || 'AdvancedCamScan.apk');
+                setBusy('');
+                if (r === 'needs-permission') {
+                  Alert.alert('اسمح بالتثبيت', 'فعّل السماح بتثبيت التطبيقات من Advanced Cam Scan ثم اضغط التحقق من التحديثات مرة أخرى.');
+                }
+              } catch (e: any) {
+                setBusy('');
+                Alert.alert('تعذر التحديث', String(e?.message || e));
+              }
+            }},
+          ],
+        );
+      } else if (manual) {
+        showToast(`أنت على أحدث إصدار ${APP_VERSION}`);
+      }
+    } catch (e) {
+      setBusy('');
+      if (manual) Alert.alert('تعذر التحقق من التحديثات', 'تأكد من اتصال الإنترنت ثم حاول مرة أخرى.');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { checkForUpdates(false); }, 2500);
+    return () => clearTimeout(timer);
+  }, [checkForUpdates]);
 
   useEffect(() => {
     (async () => {
@@ -832,12 +890,20 @@ export default function App() {
         </View>
         <Text style={[s.screenTitle, {textAlign: 'center', marginTop: 18}]}>Advanced Cam Scan</Text>
         <Text style={[s.screenSub, {textAlign: 'center'}]}>ماسح مستندات ذكي واحترافي</Text>
-        <Text style={{color: t.primaryDark, fontWeight: '900', fontSize: 15}}>الإصدار 2.0</Text>
+        <Text style={{color: t.primaryDark, fontWeight: '900', fontSize: 15}}>الإصدار {APP_VERSION}</Text>
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>المطور</Text>
         <Text style={[s.infoText, {fontSize: 18, color: t.text, fontWeight: '900'}]}>إبراهيم</Text>
         <Text style={s.infoText}>Ibrahim</Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>تحديثات التطبيق</Text>
+        <Text style={s.infoText}>يتحقق التطبيق تلقائيًا من أحدث إصدار على GitHub عند الفتح، ويمكنك التحديث من هنا مباشرة.</Text>
+        <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={() => checkForUpdates(true)}>
+          <Icon name="download" size={18} color="#fff" />
+          <Text style={s.primaryBtnText}>التحقق من التحديثات</Text>
+        </Pressable>
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>عن التطبيق</Text>
