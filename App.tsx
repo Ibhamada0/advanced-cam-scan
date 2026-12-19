@@ -1,15 +1,43 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator, Alert, Animated, Dimensions, FlatList, I18nManager, Image,
-  Linking, Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text,
-  TextInput, useColorScheme, View,
+  Linking, Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet,
+  Text as RNText, TextInput as RNTextInput, useColorScheme, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, {Circle, Path, Polyline, Rect} from 'react-native-svg';
 
 I18nManager.allowRTL(true);
+
+// خط Tajawal الاحترافي مضمّن داخل التطبيق (assets/fonts) — يطبق على كل النصوص
+function fontForWeight(weight: any): string {
+  const w = parseInt(String(weight || '400'), 10);
+  if (weight === 'bold' || w >= 800) return 'Tajawal-ExtraBold';
+  if (w >= 700) return 'Tajawal-Bold';
+  if (w >= 500) return 'Tajawal-Medium';
+  return 'Tajawal-Regular';
+}
+const Text = (props: any) => {
+  const flat: any = StyleSheet.flatten(props.style) || {};
+  return (
+    <RNText
+      {...props}
+      style={[{fontFamily: fontForWeight(flat.fontWeight)}, props.style, {fontWeight: 'normal'}]}
+    />
+  );
+};
+const TextInput = (props: any) => {
+  const flat: any = StyleSheet.flatten(props.style) || {};
+  return (
+    <RNTextInput
+      {...props}
+      style={[{fontFamily: fontForWeight(flat.fontWeight || '500')}, props.style, {fontWeight: 'normal'}]}
+    />
+  );
+};
+
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.2';
+const APP_VERSION = '2.3';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -47,16 +75,16 @@ const mk = (primary: string, primaryDark: string, header: string, onHeader: stri
   dark: {bg: bgD, card: '#171E28', text: '#EEF3F8', sub: '#9AA8B8', line: '#26313F', primary, primaryDark: primary, soft: softD, danger: '#FF6B6F', header, onHeader, chip: '#1E2836'},
 });
 const THEMES: {key: string; label: string; swatch: string; force?: 'light' | 'dark'; palettes: {light: Theme; dark: Theme}}[] = [
-  {key: 'system', label: 'حسب ثيم الجهاز', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
-  {key: 'green', label: 'أخضر زمردي', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
-  {key: 'blue', label: 'أزرق ملكي', swatch: '#2563EB', palettes: mk('#2563EB', '#1D4ED8', '#12275E', '#B9CDFF', '#E4EBFE', '#16294F', '#F2F5FC', '#0B111E')},
+  {key: 'system', label: 'حسب الجهاز', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
+  {key: 'green', label: 'زمردي', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
+  {key: 'blue', label: 'ملكي', swatch: '#2563EB', palettes: mk('#2563EB', '#1D4ED8', '#12275E', '#B9CDFF', '#E4EBFE', '#16294F', '#F2F5FC', '#0B111E')},
   {key: 'purple', label: 'بنفسجي', swatch: '#7C3AED', palettes: mk('#7C3AED', '#6D28D9', '#2E1065', '#D3BFFF', '#EFE7FE', '#2A1850', '#F6F2FC', '#120B20')},
   {key: 'orange', label: 'برتقالي', swatch: '#EA580C', palettes: mk('#EA580C', '#C2410C', '#571F04', '#FFC9A3', '#FDEBDD', '#47220D', '#FBF5F0', '#1A110A')},
   {key: 'pink', label: 'وردي', swatch: '#DB2777', palettes: mk('#DB2777', '#BE185D', '#500724', '#FBC0DA', '#FCE7F1', '#471228', '#FBF2F7', '#1B0C14')},
   {key: 'gold', label: 'ذهبي', swatch: '#B8860B', palettes: mk('#B8860B', '#96690A', '#3D2C02', '#F2D98C', '#F7EFD2', '#3A2E10', '#FAF7EE', '#171208')},
-  {key: 'light', label: 'فاتح نقي', swatch: '#E8EDF3', force: 'light', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#FFFFFF', '#0C1412')},
+  {key: 'light', label: 'فاتح', swatch: '#E8EDF3', force: 'light', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#FFFFFF', '#0C1412')},
   {key: 'dark', label: 'ليلي', swatch: '#1B2A26', force: 'dark', palettes: mk('#17C39E', '#0B9B7E', '#081F1B', '#8FD8C6', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
-  {key: 'amoled', label: 'أسود AMOLED', swatch: '#000000', force: 'dark', palettes: {
+  {key: 'amoled', label: 'AMOLED', swatch: '#000000', force: 'dark', palettes: {
     light: mk('#17C39E', '#0B9B7E', '#000000', '#8FD8C6', '#E2F4EF', '#0A1F1A', '#FFFFFF', '#000000').light,
     dark: {bg: '#000000', card: '#0A0A0A', text: '#F5F5F5', sub: '#9A9A9A', line: '#222222', primary: '#17C39E', primaryDark: '#17C39E', soft: '#0A1F1A', danger: '#FF6B6F', header: '#000000', onHeader: '#8FD8C6', chip: '#141414'},
   }},
@@ -153,7 +181,7 @@ function Slider({label, value, min, max, onChange, color, textColor, subColor}: 
       <View
         {...responder.panHandlers}
         onLayout={e => setWidth(Math.max(1, e.nativeEvent.layout.width))}
-        style={{height: 28, justifyContent: 'center'}}>
+        style={{height: 28, justifyContent: 'center', direction: 'ltr'}}>
         <View style={{height: 6, borderRadius: 3, backgroundColor: '#D9E5E1', overflow: 'hidden'}}>
           <View style={{width: `${ratio * 100}%`, height: 6, backgroundColor: color}} />
         </View>
@@ -836,7 +864,7 @@ export default function App() {
         <Text style={s.docMeta}>{sub}</Text>
       </View>
       <View style={[s.switchTrack, value && {backgroundColor: t.primary}]}>
-        <View style={[s.switchThumb, value && {transform: [{translateX: -20}]}]} />
+        <View style={[s.switchThumb, value && {transform: [{translateX: 20}]}]} />
       </View>
     </Pressable>
   );
@@ -847,25 +875,39 @@ export default function App() {
       <Text style={s.screenSub}>Advanced Cam Scan — نسخة محلية بدون حساب</Text>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>ثيم التطبيق</Text>
-        <Text style={s.infoText}>الافتراضي «حسب ثيم الجهاز» يتبع وضع أندرويد الفاتح/الليلي تلقائيًا، أو اختر لونًا ثابتًا.</Text>
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14}}>
-          {THEMES.map(th => (
-            <Pressable key={th.key} onPress={() => setThemeChoice(th.key)}
-              style={{alignItems: 'center', width: 74, paddingVertical: 10, borderRadius: 16,
-                backgroundColor: themeChoice === th.key ? t.soft : 'transparent',
-                borderWidth: 2, borderColor: themeChoice === th.key ? t.primary : t.line}}>
-              <View style={{width: 34, height: 34, borderRadius: 17, backgroundColor: th.swatch, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center'}}>
-                {themeChoice === th.key ? <Icon name="check" size={17} color="#fff" sw={2.6} /> : null}
-              </View>
-              <Text style={{color: t.text, fontSize: 11.5, fontWeight: '800', marginTop: 7, textAlign: 'center'}}>{th.label}</Text>
-            </Pressable>
-          ))}
+        <Text style={s.infoText}>الافتراضي يتبع فاتح/ليلي الجهاز تلقائيًا، أو اختر لونًا ثابتًا.</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', marginTop: 12, marginHorizontal: -4}}>
+          {THEMES.map(th => {
+            const selected = themeChoice === th.key;
+            return (
+              <Pressable key={th.key} onPress={() => setThemeChoice(th.key)}
+                style={{width: '20%', paddingHorizontal: 4, marginBottom: 8}}>
+                <View style={{alignItems: 'center', paddingVertical: 9, paddingHorizontal: 2, borderRadius: 14,
+                  backgroundColor: selected ? t.soft : 'transparent',
+                  borderWidth: selected ? 2 : 1, borderColor: selected ? t.primary : t.line}}>
+                  <View>
+                    <View style={{width: 30, height: 30, borderRadius: 15, backgroundColor: th.swatch,
+                      borderWidth: 1, borderColor: t.line}} />
+                    {selected ? (
+                      <View style={{position: 'absolute', bottom: -4, end: -4, width: 17, height: 17,
+                        borderRadius: 9, backgroundColor: t.primary, borderWidth: 2, borderColor: t.card,
+                        alignItems: 'center', justifyContent: 'center'}}>
+                        <Icon name="check" size={10} color="#fff" sw={3.2} />
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text numberOfLines={1} style={{color: selected ? t.primaryDark : t.text, fontSize: 11,
+                    fontWeight: '700', marginTop: 6, textAlign: 'center'}}>{th.label}</Text>
+                </View>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
       <SettingRow icon="moon" title="الوضع الليلي" sub="تبديل يدوي سريع بين الفاتح والليلي" value={darkMode} onToggle={toggleDark} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>لغة استخراج النص OCR</Text>
-        <Text style={s.infoText}>العربي يعمل على الجهاز بمحرك Tesseract بدون إنترنت، والإنجليزي بمحرك ML Kit.</Text>
+        <Text style={s.infoText}>العربي Tesseract والإنجليزي ML Kit — على الجهاز بدون إنترنت.</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
           {OCR_LANGS.map(l => (
             <Chip key={l.key} label={l.label} active={ocrLang === l.key} onPress={() => setOcrLang(l.key)} />
@@ -1382,7 +1424,7 @@ export default function App() {
                     <Text style={s.docMeta}>نص OCR منظم ثم صور الصفحات داخل DOCX</Text>
                   </View>
                   <View style={[s.switchTrack, docxImages && {backgroundColor: t.primary}]}>
-                    <View style={[s.switchThumb, docxImages && {transform: [{translateX: -20}]}]} />
+                    <View style={[s.switchThumb, docxImages && {transform: [{translateX: 20}]}]} />
                   </View>
                 </Pressable>
               )}
@@ -1586,7 +1628,7 @@ export default function App() {
 
 function styles(t: Theme) {
   return StyleSheet.create({
-    root: {flex: 1, backgroundColor: t.bg},
+    root: {flex: 1, backgroundColor: t.bg, direction: 'rtl'},
     header: {backgroundColor: t.header, paddingTop: 18, paddingHorizontal: 18, paddingBottom: 16, borderBottomLeftRadius: 26, borderBottomRightRadius: 26},
     headerRow: {flexDirection: 'row', alignItems: 'center'},
     headerTitle: {color: '#fff', fontSize: 26, fontWeight: '900', textAlign: 'right'},
@@ -1601,8 +1643,8 @@ function styles(t: Theme) {
     statDivider: {width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.22)'},
     chipsBar: {flexGrow: 0, marginTop: 12},
     chipsContent: {paddingHorizontal: 14, gap: 8},
-    chip: {paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: t.chip, borderWidth: 1, borderColor: t.line},
-    chipText: {color: t.text, fontSize: 13.5, fontWeight: '700'},
+    chip: {paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: t.chip, borderWidth: 1, borderColor: t.line},
+    chipText: {color: t.text, fontSize: 13.5, fontWeight: '700', lineHeight: 19},
     toolbar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4},
     toolbarTitle: {color: t.text, fontSize: 16, fontWeight: '800'},
     iconBtn: {width: 40, height: 40, borderRadius: 13, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center'},
@@ -1619,21 +1661,21 @@ function styles(t: Theme) {
     pageBadgeText: {color: '#fff', fontSize: 11.5, fontWeight: '800'},
     favBadge: {position: 'absolute', top: 18, right: 18, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center'},
     docTitle: {color: t.text, fontSize: 15, fontWeight: '800', marginTop: 10, textAlign: 'right'},
-    docMeta: {color: t.sub, fontSize: 12, marginTop: 3, textAlign: 'right'},
+    docMeta: {color: t.sub, fontSize: 12, lineHeight: 17, marginTop: 2, textAlign: 'right'},
     docRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 17, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: t.line},
     docRowThumb: {width: 56, height: 70, borderRadius: 10, backgroundColor: t.chip},
-    screenTitle: {color: t.text, fontSize: 25, fontWeight: '900', textAlign: 'right'},
-    screenSub: {color: t.sub, fontSize: 13.5, marginTop: 4, marginBottom: 16, textAlign: 'right'},
-    folderRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 17, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    screenTitle: {color: t.text, fontSize: 24, fontWeight: '900', textAlign: 'right'},
+    screenSub: {color: t.sub, fontSize: 13, marginTop: 3, marginBottom: 13, textAlign: 'right'},
+    folderRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 16, padding: 13, marginBottom: 10, borderWidth: 1, borderColor: t.line},
     folderName: {color: t.text, fontSize: 15.5, fontWeight: '800', textAlign: 'right'},
     addFolderBox: {flexDirection: 'row', gap: 10, marginTop: 8},
     addFolderInput: {flex: 1, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, borderRadius: 14, paddingHorizontal: 14, color: t.text, textAlign: 'right', height: 48},
-    settingRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 17, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: t.line},
-    switchTrack: {width: 50, height: 30, borderRadius: 15, backgroundColor: t.chip, justifyContent: 'center', paddingHorizontal: 4},
+    settingRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 16, padding: 13, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    switchTrack: {direction: 'ltr', flexShrink: 0, width: 52, height: 31, borderRadius: 16, backgroundColor: t.chip, justifyContent: 'center', paddingHorizontal: 4, borderWidth: 1, borderColor: t.line},
     switchThumb: {width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 4, elevation: 2},
-    infoCard: {backgroundColor: t.card, borderRadius: 17, padding: 16, marginTop: 6, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    infoCard: {backgroundColor: t.card, borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: t.line},
     infoTitle: {color: t.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right'},
-    infoText: {color: t.sub, fontSize: 13.5, lineHeight: 22, marginTop: 7, textAlign: 'right'},
+    infoText: {color: t.sub, fontSize: 13, lineHeight: 20, marginTop: 5, textAlign: 'right'},
     subHeader: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 8},
     subHeaderTitle: {color: t.text, fontSize: 18, fontWeight: '900', textAlign: 'right'},
     pageCard: {flex: 1, backgroundColor: t.card, borderRadius: 17, padding: 8, marginBottom: 12, borderWidth: 1, borderColor: t.line},
