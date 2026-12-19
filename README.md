@@ -17,11 +17,13 @@ The app checks for updates automatically on launch, and you can also check manua
 
 - **Smart auto scan** — ML Kit Document Scanner (full mode): automatic edge detection, perspective correction, gallery import, up to 100 pages per scan. Manual corner refinement with a magnifier, safety margin, and real edge detection + perspective crop for gallery imports.
 - **Original quality preserved** — scans/imports are saved untouched at full resolution by default (no recompression); optional gentle enhancement (partial shadow removal blended with the original) can be enabled in Settings. EXIF orientation correction.
-- **Scan modes** — documents, ID card (front + back on one page), book (split facing pages, right page first for Arabic books), QR & barcode scanning, PDF import into editable documents.
+- **Scan modes** — documents, guided ID card (front then back with preview and retake, arranged elegantly on one A4 page), passport page (125×88 mm), book (split facing pages, right page first for Arabic books), QR & barcode scanning, PDF import into editable documents.
 - **Professional photo editing** — filters (smart, document, enhance, photo, vivid, warm, cool, grayscale, black & white, sepia, invert), brightness/contrast/saturation/sharpness/temperature sliders, manual crop with aspect ratios, rotate, flip, drawn signature, annotations, text notes, watermark.
 - **Document library** — search, sort, grid/list, folders, favorites, multi-select merge, split, duplicate, page reorder, simple PIN lock.
 - **Export center** — PDF (A4/A5/A3/Letter/Legal, auto/portrait/landscape, quality levels, watermark, print), JPG, PNG, WEBP, TXT from OCR, **Word DOCX** (structured OCR text with optional embedded page images), and an all-in-one ZIP (PDF + TXT + DOCX + page images). Save to Downloads or share.
 - **OCR** — on-device text recognition in **Arabic** (Tesseract, bundled `ara` data, no internet) and English/Latin (ML Kit), with language picker (Arabic / English / Arabic+English), copy and smart naming. Arabic text exports to TXT and Word with proper RTL paragraphs.
+- **Scan-type picker** inside the scan flow (document, ID card, passport, book, QR) with guidance for each mode.
+- **New app icon** — gradient identity with adaptive icon support.
 - **In-app updates** from GitHub Releases.
 - **Themes** — appearance (light / dark / follow device, light by default) is fully separate from color themes (emerald, royal blue, purple, orange, pink, gold, black): changing the color never switches dark mode on. Familiar scanner-style home screen with a prominent center scan button. Professional **Tajawal** Arabic font embedded in the app.
 - **Brand-new premium interface (v2.5)** — gradient hero header with live stats, glass quick actions, soft-shadow cards, floating bottom bar with a prominent gradient scan button, and smooth transitions. Arabic RTL, Tajawal font, color themes fully separate from light/dark/system appearance, fully local storage.
@@ -77,7 +79,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 
 - **مسح ذكي تلقائي** بـ ML Kit: تحديد حواف وتصحيح منظور واستيراد من المعرض لحد 100 صفحة، مع تعديل زوايا يدوي بمكبر وهامش أمان وكشف حواف فعلي لصور المعرض.
 - **حفظ الجودة الأصلية**: المسح والاستيراد بيتحفظوا كما هما بدقة كاملة افتراضيًا بدون إعادة ضغط، والتحسين الخفيف اختياري من الإعدادات.
-- **أوضاع مسح**: مستندات، بطاقة هوية (وجهين في صفحة)، كتاب (تقسيم الصفحتين)، QR وباركود، استيراد PDF.
+- **أوضاع مسح**: مستندات، بطاقة هوية موجّهة (وجه ثم ظهر مع معاينة وإعادة تصوير، وترتيب أنيق في صفحة A4)، جواز سفر (125×88 مم)، كتاب (تقسيم الصفحتين)، QR وباركود، استيراد PDF.
 - **تعديل احترافي**: فلاتر كتير، منزلقات سطوع وتباين وتشبع وحدة وحرارة لون، قص وتدوير وقلب، توقيع، تعليق ورسم، علامة مائية.
 - **مكتبة مستندات**: بحث وفرز ومجلدات ومفضلة ودمج وتقسيم ونسخ وإعادة ترتيب وقفل برقم سري.
 - **مركز تصدير**: PDF بمقاسات وجودات مختلفة وطباعة، JPG وPNG وWEBP، نص TXT، **Word DOCX**، وZIP شامل.
