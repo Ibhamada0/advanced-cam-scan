@@ -37,7 +37,7 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.5';
+const APP_VERSION = '2.6';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -150,7 +150,7 @@ function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; siz
 // خلفية تدرّج أنيقة من ألوان الثيم مع دوائر زخرفية ناعمة
 function GradientBg({from, to, radius = 0}: {from: string; to: string; radius?: number}) {
   return (
-    <Svg style={{position: 'absolute', top: 0, left: 0, right: 0, bottom: 0}} preserveAspectRatio="none" viewBox="0 0 100 100">
+    <Svg width="100%" height="100%" style={{position: 'absolute', top: 0, start: 0, width: '100%', height: '100%'}} preserveAspectRatio="none" viewBox="0 0 100 100">
       <Defs>
         <LinearGradient id="acsGrad" x1="0" y1="0" x2="1" y2="1">
           <Stop offset="0" stopColor={from} />
@@ -840,7 +840,7 @@ export default function App() {
             <Pressable onPress={() => setQuery('')}><Icon name="x" size={17} color={t.sub} /></Pressable>
           ) : null}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 9, paddingTop: 14}}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginHorizontal: -18}} contentContainerStyle={{gap: 9, paddingTop: 14, paddingHorizontal: 18}}>
           {[
             ['scan', 'مستند', () => doScanMode('document')],
             ['id', 'بطاقة هوية', () => startIdFlow()],
@@ -888,7 +888,7 @@ export default function App() {
 
       {visible.length === 0 ? (
         <View style={s.empty}>
-          <Svg width={150} height={150} viewBox="0 0 150 150">
+          <Svg width={118} height={118} viewBox="0 0 150 150">
             <Rect x="38" y="22" width="74" height="104" rx="10" fill={t.soft} />
             <Rect x="50" y="42" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.55} />
             <Rect x="50" y="58" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.35} />
@@ -1423,7 +1423,7 @@ export default function App() {
   const tabBtn = (key: Screen, icon: string, label: string) => {
     const active = screen === key || (key === 'home' && (screen === 'doc' || screen === 'edit'));
     return (
-      <Pressable style={s.tabBtn} onPress={() => setScreen(key)}>
+      <Pressable style={s.tabBtn} android_ripple={{color: 'transparent'}} onPress={() => setScreen(key)}>
         <View style={[s.tabIconWrap, active && {backgroundColor: t.soft}]}>
           <Icon name={icon} size={22} color={active ? t.primaryDark : t.sub} sw={active ? 2.3 : 1.8} />
         </View>
@@ -2005,12 +2005,12 @@ export default function App() {
 function styles(t: Theme) {
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: t.bg, direction: 'rtl'},
-    hero: {overflow: 'hidden', paddingTop: 20, paddingHorizontal: 18, paddingBottom: 18, borderBottomLeftRadius: 30, borderBottomRightRadius: 30, shadowColor: t.primaryDark, shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: {width: 0, height: 8}, elevation: 8},
+    hero: {overflow: 'hidden', width: '100%', alignSelf: 'stretch', backgroundColor: t.header, paddingTop: 20, paddingHorizontal: 18, paddingBottom: 18, borderBottomLeftRadius: 30, borderBottomRightRadius: 30, shadowColor: t.primaryDark, shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: {width: 0, height: 8}, elevation: 8},
     heroGreeting: {color: t.onHeader, fontSize: 13.5, fontWeight: '700', textAlign: 'right'},
     heroTitle: {color: '#fff', fontSize: 24, fontWeight: '900', textAlign: 'right', marginTop: 2},
     heroSub: {color: t.onHeader, fontSize: 12.5, marginTop: 3, textAlign: 'right'},
     heroLogo: {width: 58, height: 58, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center'},
-    screenHero: {overflow: 'hidden', borderRadius: 26, paddingHorizontal: 20, paddingVertical: 20, marginBottom: 16, shadowColor: t.primaryDark, shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: {width: 0, height: 6}, elevation: 6},
+    screenHero: {overflow: 'hidden', width: '100%', alignSelf: 'stretch', backgroundColor: t.header, borderRadius: 26, paddingHorizontal: 20, paddingVertical: 20, marginBottom: 16, shadowColor: t.primaryDark, shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: {width: 0, height: 6}, elevation: 6},
     screenHeroTitle: {color: '#fff', fontSize: 25, fontWeight: '900', textAlign: 'right'},
     screenHeroSub: {color: t.onHeader, fontSize: 13, marginTop: 4, textAlign: 'right'},
     headerRow: {flexDirection: 'row', alignItems: 'center'},
@@ -2025,13 +2025,13 @@ function styles(t: Theme) {
     statLbl: {color: t.onHeader, fontSize: 12, marginTop: 1},
     statDivider: {width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.22)'},
     chipsBar: {flexGrow: 0, marginTop: 12},
-    chipsContent: {paddingHorizontal: 14, gap: 8},
+    chipsContent: {paddingHorizontal: 16, gap: 8},
     chip: {paddingHorizontal: 17, paddingVertical: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 6, shadowOffset: {width: 0, height: 2}, elevation: 1},
     chipText: {color: t.text, fontSize: 13.5, fontWeight: '700', lineHeight: 19},
     toolbar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4},
     toolbarTitle: {color: t.text, fontSize: 16, fontWeight: '800'},
     iconBtn: {width: 40, height: 40, borderRadius: 13, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center'},
-    empty: {flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36, paddingBottom: 90},
+    empty: {flex: 1, alignItems: 'center', justifyContent: 'flex-start', paddingTop: 30, paddingHorizontal: 36, paddingBottom: 175},
     emptyTitle: {color: t.text, fontSize: 22, fontWeight: '900', marginTop: 16},
     emptySub: {color: t.sub, fontSize: 14, lineHeight: 22, textAlign: 'center', marginTop: 8},
     primaryBtn: {flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: t.primary, borderRadius: 999, paddingHorizontal: 22, paddingVertical: 14, marginTop: 18, shadowColor: t.primaryDark, shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: {width: 0, height: 6}, elevation: 5},
@@ -2077,12 +2077,12 @@ function styles(t: Theme) {
     filterLabel: {color: t.text, fontSize: 13, fontWeight: '800', marginTop: 7},
     filterHint: {color: t.sub, fontSize: 11, marginTop: 1},
     tabBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, borderRadius: 27, marginHorizontal: 14, marginBottom: 12, paddingTop: 8, paddingBottom: 9, paddingHorizontal: 6, shadowColor: '#0B1F1A', shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: {width: 0, height: 8}, elevation: 10},
-    tabIconWrap: {width: 46, height: 30, borderRadius: 999, alignItems: 'center', justifyContent: 'center'},
+    tabIconWrap: {width: 54, height: 32, borderRadius: 16, overflow: 'hidden', alignItems: 'center', justifyContent: 'center'},
     tabBtn: {alignItems: 'center', gap: 3, minWidth: 72},
     tabLabel: {color: t.sub, fontSize: 12},
     fabWrap: {position: 'absolute', bottom: 56, alignSelf: 'center', zIndex: 20},
     fab: {width: 70, height: 70, borderRadius: 35, overflow: 'hidden', backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: t.card, shadowColor: t.primaryDark, shadowOpacity: 0.5, shadowRadius: 16, shadowOffset: {width: 0, height: 8}, elevation: 10},
-    importFab: {position: 'absolute', bottom: 70, left: 24, width: 52, height: 52, borderRadius: 18, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', shadowColor: '#0B1F1A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 6, zIndex: 19},
+    importFab: {position: 'absolute', bottom: 154, left: 18, width: 50, height: 50, borderRadius: 18, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', shadowColor: '#0B1F1A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 6, zIndex: 19},
     busyOverlay: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', zIndex: 50},
     busyCard: {backgroundColor: t.card, borderRadius: 20, paddingHorizontal: 30, paddingVertical: 24, alignItems: 'center', gap: 14},
     busyText: {color: t.text, fontSize: 15, fontWeight: '800'},
