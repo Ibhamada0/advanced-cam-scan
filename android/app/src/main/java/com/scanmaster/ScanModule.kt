@@ -66,6 +66,7 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.json.JSONArray
+import com.googlecode.tesseract.android.TessBaseAPI
 
 class ScanModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext), ActivityEventListener {
@@ -573,16 +574,81 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         }.start()
     }
 
-    // ---------- OCR (Latin) ----------
-    @ReactMethod
-    fun ocr(path: String, promise: Promise) {
+    // ---------- OCR (Arabic via Tesseract on-device, English via ML Kit) ----------
+    private fun ensureTessData(): String {
+        val base = File(reactContext.filesDir, "tesseract")
+        val tessDir = File(base, "tessdata").apply { mkdirs() }
+        for (lang in listOf("ara", "eng")) {
+            val out = File(tessDir, "$lang.traineddata")
+            val assetSize = try {
+                reactContext.assets.openFd("tessdata/$lang.traineddata").use { it.length }
+            } catch (e: Exception) { -1L }
+            if (!out.exists() || (assetSize > 0 && out.length() != assetSize)) {
+                reactContext.assets.open("tessdata/$lang.traineddata").use { input ->
+                    FileOutputStream(out).use { input.copyTo(it) }
+                }
+            }
+        }
+        return base.absolutePath
+    }
+
+    /** Grayscale + contrast + upscale small pages: noticeably better Arabic OCR. */
+    private fun preprocessForOcr(path: String): Bitmap {
+        var bmp = loadBitmap(path, 3200)
+        if (bmp.width < 1600) {
+            val scale = 1600f / bmp.width
+            bmp = Bitmap.createScaledBitmap(
+                bmp, 1600, max(1, (bmp.height * scale).toInt()), true)
+        }
+        val gray = matrixFilter(bmp, contrastMatrix(1.35f, 8f, 0f))
+        return sharpenBitmap(gray, 0.35f)
+    }
+
+    private fun tesseractOcr(path: String, lang: String): String {
+        val tess = TessBaseAPI()
         try {
+            val dataPath = ensureTessData()
+            if (!tess.init(dataPath, lang)) {
+                throw IllegalStateException("تعذر تهيئة محرك OCR العربي")
+            }
+            tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+            tess.setImage(preprocessForOcr(path))
+            return (tess.utF8Text ?: "").trim()
+        } finally {
+            try { tess.recycle() } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    private fun mlKitOcr(path: String): String {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        try {
+            val latch = CountDownLatch(1)
+            var resultText = ""
+            var failure: Exception? = null
             val image = InputImage.fromFilePath(reactContext, Uri.fromFile(File(path)))
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             recognizer.process(image)
-                .addOnSuccessListener { promise.resolve(it.text) }
-                .addOnFailureListener { e -> promise.reject("OCR_FAILED", e.message, e) }
-        } catch (e: Exception) { promise.reject("OCR_FAILED", e.message, e) }
+                .addOnSuccessListener { resultText = it.text; latch.countDown() }
+                .addOnFailureListener { e -> failure = e; latch.countDown() }
+            latch.await(60, TimeUnit.SECONDS)
+            if (failure != null) throw failure!!
+            return resultText
+        } finally {
+            try { recognizer.close() } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    private fun runOcr(path: String, lang: String): String = when (lang) {
+        "ara" -> tesseractOcr(path, "ara")
+        "ara+eng" -> tesseractOcr(path, "ara+eng")
+        else -> mlKitOcr(path)
+    }
+
+    @ReactMethod
+    fun ocr(path: String, lang: String, promise: Promise) {
+        Thread {
+            try { promise.resolve(runOcr(path, lang)) }
+            catch (e: Exception) { promise.reject("OCR_FAILED", e.message, e) }
+        }.start()
     }
 
     @ReactMethod
@@ -972,12 +1038,17 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         .replace("\"", "&quot;").replace("'", "&apos;")
 
     private fun docxParagraph(text: String, style: String? = null, align: String? = null): String {
+        val isArabic = text.any { it.code in 0x0600..0x06FF || it.code in 0x0750..0x077F }
         val styleXml = if (style != null) "<w:pStyle w:val=\"$style\"/>" else ""
-        val alignXml = if (align != null) "<w:jc w:val=\"$align\"/>" else ""
+        val effectiveAlign = align ?: if (isArabic) "right" else null
+        val alignXml = if (effectiveAlign != null) "<w:jc w:val=\"$effectiveAlign\"/>" else ""
+        val bidiXml = if (isArabic) "<w:bidi/>" else ""
+        val runPr = if (isArabic)
+            "<w:rPr><w:rFonts w:cs=\"Calibri\"/><w:rtl/><w:szCs w:val=\"24\"/></w:rPr>" else ""
         val runs = text.split("\n").joinToString("") { line ->
-            "<w:r><w:t xml:space=\"preserve\">${escapeXml(line)}</w:t></w:r><w:r><w:br/></w:r>"
+            "<w:r>$runPr<w:t xml:space=\"preserve\">${escapeXml(line)}</w:t></w:r><w:r><w:br/></w:r>"
         }
-        return "<w:p><w:pPr>$styleXml$alignXml<w:spacing w:after=\"140\" w:line=\"320\" w:lineRule=\"auto\"/></w:pPr>$runs</w:p>"
+        return "<w:p><w:pPr>$styleXml$bidiXml$alignXml<w:spacing w:after=\"140\" w:line=\"320\" w:lineRule=\"auto\"/></w:pPr>$runs</w:p>"
     }
 
     private fun writeDocx(outFile: File, title: String, body: String, imagePaths: List<String>) {
@@ -1158,25 +1229,14 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
-    fun ocrAll(paths: ReadableArray, promise: Promise) {
+    fun ocrAll(paths: ReadableArray, lang: String, promise: Promise) {
         Thread {
             try {
-                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 val out = Arguments.createArray()
                 for (i in 0 until paths.size()) {
                     val path = paths.getString(i) ?: continue
-                    val latch = CountDownLatch(1)
-                    var resultText = ""
-                    var failure: Exception? = null
-                    val image = InputImage.fromFilePath(reactContext, Uri.fromFile(File(path)))
-                    recognizer.process(image)
-                        .addOnSuccessListener { resultText = it.text; latch.countDown() }
-                        .addOnFailureListener { e -> failure = e; latch.countDown() }
-                    latch.await(60, TimeUnit.SECONDS)
-                    if (failure != null) throw failure!!
-                    out.pushString(resultText)
+                    out.pushString(runOcr(path, lang))
                 }
-                recognizer.close()
                 promise.resolve(out)
             } catch (e: Exception) { promise.reject("OCR_FAILED", e.message, e) }
         }.start()

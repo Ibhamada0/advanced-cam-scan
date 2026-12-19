@@ -21,13 +21,14 @@ The app checks for updates automatically on launch, and you can also check manua
 - **Professional photo editing** — filters (smart, document, enhance, photo, vivid, warm, cool, grayscale, black & white, sepia, invert), brightness/contrast/saturation/sharpness/temperature sliders, manual crop with aspect ratios, rotate, flip, drawn signature, annotations, text notes, watermark.
 - **Document library** — search, sort, grid/list, folders, favorites, multi-select merge, split, duplicate, page reorder, simple PIN lock.
 - **Export center** — PDF (A4/A5/A3/Letter/Legal, auto/portrait/landscape, quality levels, watermark, print), JPG, PNG, WEBP, TXT from OCR, **Word DOCX** (structured OCR text with optional embedded page images), and an all-in-one ZIP (PDF + TXT + DOCX + page images). Save to Downloads or share.
-- **OCR** — on-device text recognition (English/Latin scripts) with copy and smart naming from the first line.
+- **OCR** — on-device text recognition in **Arabic** (Tesseract, bundled `ara` data, no internet) and English/Latin (ML Kit), with language picker (Arabic / English / Arabic+English), copy and smart naming. Arabic text exports to TXT and Word with proper RTL paragraphs.
 - **In-app updates** from GitHub Releases.
-- **Arabic RTL interface** with dark mode, fully local storage.
+- **Themes** — follows the device light/dark theme by default, plus ready color themes (emerald, royal blue, purple, orange, pink, gold, pure light, night, AMOLED black) saved per user.
+- **Arabic RTL interface**, fully local storage.
 
 ## ⚠️ Known limits
 
-- On-device OCR does not support Arabic (ML Kit limitation).
+- Arabic OCR (Tesseract) is best on clear printed text; handwriting and poor-quality photos are less accurate.
 - Smart scanning and QR rely on up-to-date Google Play services.
 - The PIN lock is a simple UI protection, not full file encryption.
 
@@ -80,12 +81,13 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 - **تعديل احترافي**: فلاتر كتير، منزلقات سطوع وتباين وتشبع وحدة وحرارة لون، قص وتدوير وقلب، توقيع، تعليق ورسم، علامة مائية.
 - **مكتبة مستندات**: بحث وفرز ومجلدات ومفضلة ودمج وتقسيم ونسخ وإعادة ترتيب وقفل برقم سري.
 - **مركز تصدير**: PDF بمقاسات وجودات مختلفة وطباعة، JPG وPNG وWEBP، نص TXT، **Word DOCX**، وZIP شامل.
-- **استخراج نص OCR** إنجليزي على الجهاز مع نسخ وتسمية ذكية.
-- **تحديث من داخل التطبيق** من GitHub، ووضع ليلي وحفظ محلي كامل.
+- **استخراج نص OCR عربي** على الجهاز بمحرك Tesseract بدون إنترنت، وإنجليزي بـ ML Kit، مع اختيار اللغة (عربي/إنجليزي/عربي+إنجليزي) وتصدير Word باتجاه RTL سليم.
+- **ثيمات كتير**: حسب ثيم الجهاز افتراضيًا (فاتح/ليلي تلقائيًا)، وألوان جاهزة (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، فاتح نقي، ليلي، أسود AMOLED) محفوظة لاختيارك.
+- **تحديث من داخل التطبيق** من GitHub، وحفظ محلي كامل.
 
 ## ⚠️ حدود معروفة
 
-- OCR المحلي لا يدعم العربية.
+- OCR العربي (Tesseract) أدق على النص المطبوع الواضح، وأضعف على خط اليد والصور الرديئة.
 - المسح الذكي وQR يحتاجان خدمات Google Play محدثة.
 - القفل برقم سري حماية واجهة بسيطة، وليس تشفيرًا كاملًا للملفات.
 

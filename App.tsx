@@ -2,14 +2,14 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator, Alert, Animated, Dimensions, FlatList, I18nManager, Image,
   Linking, Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text,
-  TextInput, View,
+  TextInput, useColorScheme, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, {Circle, Path, Polyline, Rect} from 'react-native-svg';
 
 I18nManager.allowRTL(true);
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.2';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -41,9 +41,31 @@ const FILTERS: {key: Filter; label: string; hint: string}[] = [
   {key: 'invert', label: 'عكس', hint: 'نيجاتيف'},
 ];
 const DEFAULT_FOLDERS = ['الكل', 'شخصي', 'شغل', 'فواتير', 'هوية وأوراق'];
-const light = {bg: '#F4F7F6', card: '#FFFFFF', text: '#12211D', sub: '#6B7B76', line: '#E3EBE8', primary: '#0B9B7E', primaryDark: '#07755F', soft: '#E2F4EF', danger: '#E5484D', header: '#0A3D34', chip: '#EAF2F0'};
-const dark = {bg: '#0D1513', card: '#16211E', text: '#EEF6F3', sub: '#93A69F', line: '#24332F', primary: '#17C39E', primaryDark: '#0B9B7E', soft: '#12332B', danger: '#FF6B6F', header: '#081F1B', chip: '#1B2A26'};
-type Theme = typeof light;
+type Theme = {bg: string; card: string; text: string; sub: string; line: string; primary: string; primaryDark: string; soft: string; danger: string; header: string; onHeader: string; chip: string};
+const mk = (primary: string, primaryDark: string, header: string, onHeader: string, softL: string, softD: string, bgL: string, bgD: string): {light: Theme; dark: Theme} => ({
+  light: {bg: bgL, card: '#FFFFFF', text: '#141A24', sub: '#5F6B7A', line: '#E4E9F0', primary, primaryDark, soft: softL, danger: '#E5484D', header, onHeader, chip: softL},
+  dark: {bg: bgD, card: '#171E28', text: '#EEF3F8', sub: '#9AA8B8', line: '#26313F', primary, primaryDark: primary, soft: softD, danger: '#FF6B6F', header, onHeader, chip: '#1E2836'},
+});
+const THEMES: {key: string; label: string; swatch: string; force?: 'light' | 'dark'; palettes: {light: Theme; dark: Theme}}[] = [
+  {key: 'system', label: 'حسب ثيم الجهاز', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
+  {key: 'green', label: 'أخضر زمردي', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
+  {key: 'blue', label: 'أزرق ملكي', swatch: '#2563EB', palettes: mk('#2563EB', '#1D4ED8', '#12275E', '#B9CDFF', '#E4EBFE', '#16294F', '#F2F5FC', '#0B111E')},
+  {key: 'purple', label: 'بنفسجي', swatch: '#7C3AED', palettes: mk('#7C3AED', '#6D28D9', '#2E1065', '#D3BFFF', '#EFE7FE', '#2A1850', '#F6F2FC', '#120B20')},
+  {key: 'orange', label: 'برتقالي', swatch: '#EA580C', palettes: mk('#EA580C', '#C2410C', '#571F04', '#FFC9A3', '#FDEBDD', '#47220D', '#FBF5F0', '#1A110A')},
+  {key: 'pink', label: 'وردي', swatch: '#DB2777', palettes: mk('#DB2777', '#BE185D', '#500724', '#FBC0DA', '#FCE7F1', '#471228', '#FBF2F7', '#1B0C14')},
+  {key: 'gold', label: 'ذهبي', swatch: '#B8860B', palettes: mk('#B8860B', '#96690A', '#3D2C02', '#F2D98C', '#F7EFD2', '#3A2E10', '#FAF7EE', '#171208')},
+  {key: 'light', label: 'فاتح نقي', swatch: '#E8EDF3', force: 'light', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#FFFFFF', '#0C1412')},
+  {key: 'dark', label: 'ليلي', swatch: '#1B2A26', force: 'dark', palettes: mk('#17C39E', '#0B9B7E', '#081F1B', '#8FD8C6', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
+  {key: 'amoled', label: 'أسود AMOLED', swatch: '#000000', force: 'dark', palettes: {
+    light: mk('#17C39E', '#0B9B7E', '#000000', '#8FD8C6', '#E2F4EF', '#0A1F1A', '#FFFFFF', '#000000').light,
+    dark: {bg: '#000000', card: '#0A0A0A', text: '#F5F5F5', sub: '#9A9A9A', line: '#222222', primary: '#17C39E', primaryDark: '#17C39E', soft: '#0A1F1A', danger: '#FF6B6F', header: '#000000', onHeader: '#8FD8C6', chip: '#141414'},
+  }},
+];
+const OCR_LANGS: {key: string; label: string}[] = [
+  {key: 'ara', label: 'عربي'},
+  {key: 'eng', label: 'إنجليزي'},
+  {key: 'ara+eng', label: 'عربي + إنجليزي'},
+];
 
 function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; size?: number; color?: string; sw?: number}) {
   const p: Record<string, React.ReactNode> = {
@@ -187,8 +209,13 @@ function DrawingPad({strokes, setStrokes, color, bg}: any) {
 
 
 export default function App() {
-  const [darkMode, setDarkMode] = useState(false);
-  const t: Theme = darkMode ? dark : light;
+  const systemScheme = useColorScheme();
+  const [themeChoice, setThemeChoice] = useState('system');
+  const [ocrLang, setOcrLang] = useState('ara');
+  const activeTheme = THEMES.find(x => x.key === themeChoice) || THEMES[0];
+  const darkMode = activeTheme.force ? activeTheme.force === 'dark' : systemScheme === 'dark';
+  const t: Theme = darkMode ? activeTheme.palettes.dark : activeTheme.palettes.light;
+  const toggleDark = () => setThemeChoice(darkMode ? 'light' : 'dark');
   const [docs, setDocs] = useState<Doc[]>([]);
   const [folders, setFolders] = useState<string[]>(DEFAULT_FOLDERS);
   const [screen, setScreen] = useState<Screen>('home');
@@ -293,7 +320,8 @@ export default function App() {
           const s = JSON.parse(raw);
           setDocs(s.docs || []);
           setFolders(s.folders?.length ? s.folders : DEFAULT_FOLDERS);
-          setDarkMode(!!s.darkMode);
+          setThemeChoice(s.themeChoice || (s.darkMode ? 'dark' : 'system'));
+          setOcrLang(s.ocrLang || 'ara');
           setAutoEnhance(s.autoEnhance !== false);
           setAutoEnhanceScanned(s.autoEnhanceScanned !== false);
           setDefaultPageSize(s.defaultPageSize || 'A4');
@@ -307,8 +335,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, darkMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash})).catch(() => {});
-  }, [docs, folders, darkMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
+    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, themeChoice, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash})).catch(() => {});
+  }, [docs, folders, themeChoice, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
 
   useEffect(() => {
     fade.setValue(0);
@@ -524,10 +552,10 @@ export default function App() {
   const getOcrBundle = useCallback(async (doc: Doc) => {
     setBusy('جارٍ استخراج نص كل الصفحات…');
     try {
-      const texts: string[] = await Native.ocrAll(doc.pages);
+      const texts: string[] = await Native.ocrAll(doc.pages, ocrLang);
       return texts.map((text, i) => `---\n${text || ''}`).join('\n');
     } finally { setBusy(''); }
-  }, []);
+  }, [ocrLang]);
 
   const performExport = useCallback(async (action: 'share' | 'save' | 'print') => {
     const doc = exportDoc;
@@ -639,9 +667,9 @@ export default function App() {
         <View style={s.headerRow}>
           <View style={{flex: 1}}>
             <Text style={s.headerTitle}>Advanced Cam Scan</Text>
-            <Text style={s.headerSub}>ACS • قص ذكي تلقائي • PDF وWord • تحسين احترافي</Text>
+            <Text style={s.headerSub}>ACS • قص ذكي • OCR عربي • PDF وWord</Text>
           </View>
-          <Pressable style={s.headerIconBtn} onPress={() => setDarkMode(v => !v)}>
+          <Pressable style={s.headerIconBtn} onPress={toggleDark}>
             <Icon name={darkMode ? 'sun' : 'moon'} size={21} color="#fff" />
           </Pressable>
         </View>
@@ -817,7 +845,33 @@ export default function App() {
     <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
       <Text style={s.screenTitle}>الإعدادات</Text>
       <Text style={s.screenSub}>Advanced Cam Scan — نسخة محلية بدون حساب</Text>
-      <SettingRow icon="moon" title="الوضع الليلي" sub="واجهة داكنة مريحة للعين" value={darkMode} onToggle={() => setDarkMode(v => !v)} />
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>ثيم التطبيق</Text>
+        <Text style={s.infoText}>الافتراضي «حسب ثيم الجهاز» يتبع وضع أندرويد الفاتح/الليلي تلقائيًا، أو اختر لونًا ثابتًا.</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14}}>
+          {THEMES.map(th => (
+            <Pressable key={th.key} onPress={() => setThemeChoice(th.key)}
+              style={{alignItems: 'center', width: 74, paddingVertical: 10, borderRadius: 16,
+                backgroundColor: themeChoice === th.key ? t.soft : 'transparent',
+                borderWidth: 2, borderColor: themeChoice === th.key ? t.primary : t.line}}>
+              <View style={{width: 34, height: 34, borderRadius: 17, backgroundColor: th.swatch, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center'}}>
+                {themeChoice === th.key ? <Icon name="check" size={17} color="#fff" sw={2.6} /> : null}
+              </View>
+              <Text style={{color: t.text, fontSize: 11.5, fontWeight: '800', marginTop: 7, textAlign: 'center'}}>{th.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+      <SettingRow icon="moon" title="الوضع الليلي" sub="تبديل يدوي سريع بين الفاتح والليلي" value={darkMode} onToggle={toggleDark} />
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>لغة استخراج النص OCR</Text>
+        <Text style={s.infoText}>العربي يعمل على الجهاز بمحرك Tesseract بدون إنترنت، والإنجليزي بمحرك ML Kit.</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
+          {OCR_LANGS.map(l => (
+            <Chip key={l.key} label={l.label} active={ocrLang === l.key} onPress={() => setOcrLang(l.key)} />
+          ))}
+        </View>
+      </View>
       <SettingRow icon="wand" title="تحسين تلقائي ذكي" sub="إزالة الظل وتحسين الإضاءة للصور المستوردة" value={autoEnhance} onToggle={() => setAutoEnhance(v => !v)} />
       <SettingRow icon="scan" title="تحسين المسح تلقائيًا" sub="تبييض خلفية وإزالة ظل وحدة بعد القص الذكي" value={autoEnhanceScanned} onToggle={() => setAutoEnhanceScanned(v => !v)} />
       <View style={s.infoCard}>
@@ -867,8 +921,8 @@ export default function App() {
         <Text style={s.infoTitle}>عن المسح الذكي</Text>
         <Text style={s.infoText}>
           زر المسح يستخدم ML Kit من Google: كشف تلقائي لحواف المستند، قص وتصحيح منظور،
-          تحسين إضاءة، ومسح متتابع لصفحات متعددة. استخراج النص OCR يدعم الإنجليزية واللغات
-          اللاتينية على الجهاز؛ العربية غير مدعومة في OCR المحلي حاليًا.
+          تحسين إضاءة، ومسح متتابع لصفحات متعددة. استخراج النص OCR يدعم العربية بمحرك
+          Tesseract والإنجليزية بمحرك ML Kit، وكلاهما يعمل على الجهاز بدون إنترنت.
         </Text>
       </View>
       <View style={s.infoCard}>
@@ -920,8 +974,8 @@ export default function App() {
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>ملاحظات تقنية</Text>
         <Text style={s.infoText}>
-          المسح الذكي ومسح QR يعتمدان على ML Kit وخدمات Google Play. استخراج النص المحلي يدعم
-          الإنجليزية واللغات اللاتينية؛ العربية غير مدعومة في OCR المحلي حاليًا.
+          المسح الذكي ومسح QR يعتمدان على ML Kit وخدمات Google Play. استخراج النص يدعم العربية
+          (Tesseract) والإنجليزية (ML Kit) على الجهاز، وأفضل دقة للنص العربي المطبوع الواضح.
         </Text>
       </View>
     </ScrollView>
@@ -957,7 +1011,7 @@ export default function App() {
   const smartRename = async (doc: Doc) => {
     setBusy('جارٍ قراءة أول صفحة…');
     try {
-      const text: string = await Native.ocr(doc.pages[0]);
+      const text: string = await Native.ocr(doc.pages[0], ocrLang);
       const line = text.split('\n').map(x => x.trim()).filter(x => x.length >= 3)[0];
       setBusy('');
       if (line) {
@@ -1066,13 +1120,13 @@ export default function App() {
     const runOcr = async () => {
       setBusy('جارٍ استخراج النص…');
       try {
-        const text: string = await Native.ocr(path);
+        const text: string = await Native.ocr(path, ocrLang);
         setBusy('');
         setOcrText(text?.trim() ? text : 'لم يُعثر على نص واضح في هذه الصفحة.');
       } catch (e: any) { setBusy(''); Alert.alert('تعذر استخراج النص', String(e?.message || e)); }
     };
     return (
-      <View style={{flex: 1, backgroundColor: darkMode ? '#0A100E' : '#E9EFEC'}}>
+      <View style={{flex: 1, backgroundColor: t.bg}}>
         <View style={s.subHeader}>
           <Pressable style={s.iconBtn} onPress={() => setScreen('doc')}>
             <Icon name="back" size={20} color={t.text} />
@@ -1332,8 +1386,16 @@ export default function App() {
                   </View>
                 </Pressable>
               )}
+              {(exportFormat === 'docx' || exportFormat === 'txt' || exportFormat === 'zip') && (<>
+                <Text style={[s.infoText, {marginTop: 16}]}>لغة استخراج النص OCR</Text>
+                <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
+                  {OCR_LANGS.map(l => (
+                    <Chip key={l.key} label={l.label} active={ocrLang === l.key} onPress={() => setOcrLang(l.key)} />
+                  ))}
+                </View>
+              </>)}
               <Text style={[s.infoText, {marginTop: 12}]}>
-                Word وTXT يعتمدان على OCR الإنجليزي/اللاتيني على الجهاز.
+                Word وTXT يستخرجان النص على الجهاز: عربي بـ Tesseract وإنجليزي بـ ML Kit، بدون إنترنت.
               </Text>
             </ScrollView>
             <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
@@ -1455,7 +1517,7 @@ export default function App() {
             <Text style={s.sheetTitle}>{drawMode === 'signature' ? 'ارسم توقيعك' : 'رسم وتعليق على الصفحة'}</Text>
             <DrawingPad strokes={strokes} setStrokes={setStrokes}
               color={drawMode === 'signature' ? '#0F2D5A' : '#DC2626'}
-              bg={darkMode ? '#101B18' : '#FFFFFF'} />
+              bg={t.card} />
             {drawMode === 'drawing' && (
               <TextInput value={noteText} onChangeText={setNoteText}
                 placeholder="نص تعليق اختياري أعلى الصفحة" placeholderTextColor={t.sub} style={s.modalInput} />
@@ -1528,14 +1590,14 @@ function styles(t: Theme) {
     header: {backgroundColor: t.header, paddingTop: 18, paddingHorizontal: 18, paddingBottom: 16, borderBottomLeftRadius: 26, borderBottomRightRadius: 26},
     headerRow: {flexDirection: 'row', alignItems: 'center'},
     headerTitle: {color: '#fff', fontSize: 26, fontWeight: '900', textAlign: 'right'},
-    headerSub: {color: '#A9D8CE', fontSize: 13, marginTop: 3, textAlign: 'right'},
+    headerSub: {color: t.onHeader, fontSize: 13, marginTop: 3, textAlign: 'right'},
     headerIconBtn: {width: 42, height: 42, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center'},
     searchBox: {flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: t.card, borderRadius: 16, paddingHorizontal: 14, height: 50, marginTop: 16},
     searchInput: {flex: 1, color: t.text, fontSize: 15, textAlign: 'right', padding: 0},
     statsRow: {flexDirection: 'row', alignItems: 'center', marginTop: 16, backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 16, paddingVertical: 10},
     stat: {flex: 1, alignItems: 'center'},
     statNum: {color: '#fff', fontSize: 19, fontWeight: '900'},
-    statLbl: {color: '#A9D8CE', fontSize: 12, marginTop: 1},
+    statLbl: {color: t.onHeader, fontSize: 12, marginTop: 1},
     statDivider: {width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.22)'},
     chipsBar: {flexGrow: 0, marginTop: 12},
     chipsContent: {paddingHorizontal: 14, gap: 8},
@@ -1598,7 +1660,7 @@ function styles(t: Theme) {
     busyOverlay: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', zIndex: 50},
     busyCard: {backgroundColor: t.card, borderRadius: 20, paddingHorizontal: 30, paddingVertical: 24, alignItems: 'center', gap: 14},
     busyText: {color: t.text, fontSize: 15, fontWeight: '800'},
-    toast: {position: 'absolute', bottom: 132, alignSelf: 'center', backgroundColor: '#10201C', borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11, zIndex: 60},
+    toast: {position: 'absolute', bottom: 132, alignSelf: 'center', backgroundColor: t.header, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11, zIndex: 60},
     toastText: {color: '#fff', fontSize: 13.5, fontWeight: '700'},
     sheetBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', justifyContent: 'flex-end'},
     sheet: {backgroundColor: t.card, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: 30},
