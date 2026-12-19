@@ -26,7 +26,7 @@ The app checks for updates automatically on launch, and you can also check manua
 - **New app icon** — gradient identity with adaptive icon support.
 - **In-app updates** from GitHub Releases.
 - **Themes** — appearance (light / dark / follow device, light by default) is fully separate from color themes (emerald, royal blue, purple, orange, pink, gold, black): changing the color never switches dark mode on. Familiar scanner-style home screen with a prominent center scan button. Professional **Tajawal** Arabic font embedded in the app.
-- **Premium interface (v2.5, layout fixes in v2.6: full-width RTL gradient headers with no clipping, no overlapping empty-state/floating buttons, pill tab indicator, fixed adjustment/enhancement sliders, scrollable bottom sheets with fixed Apply/Cancel)** — gradient hero header with live stats, glass quick actions, soft-shadow cards, floating bottom bar with a prominent gradient scan button, and smooth transitions. Arabic RTL, Tajawal font, color themes fully separate from light/dark/system appearance, fully local storage.
+- **Premium interface (v2.5, layout fixes in v2.6: full-width RTL gradient headers with no clipping, no overlapping empty-state/floating buttons, pill tab indicator, fixed adjustment/enhancement sliders, scrollable bottom sheets with fixed Apply/Cancel, full QA review of all screens/flows)** — gradient hero header with live stats, glass quick actions, soft-shadow cards, floating bottom bar with a prominent gradient scan button, and smooth transitions. Arabic RTL, Tajawal font, color themes fully separate from light/dark/system appearance, fully local storage.
 
 ## ⚠️ Known limits
 
