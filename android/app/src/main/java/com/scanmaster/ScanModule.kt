@@ -19,6 +19,7 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
@@ -34,6 +35,8 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
@@ -223,6 +226,67 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 promise.resolve(out)
             } catch (e: Exception) {
                 promise.reject("IMPORT_FAILED", e.message, e)
+            }
+        }.start()
+    }
+
+    // ---------- in-app update from GitHub Releases ----------
+    @ReactMethod
+    fun downloadAndInstallUpdate(url: String, fileName: String, promise: Promise) {
+        Thread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !reactContext.packageManager.canRequestPackageInstalls()) {
+                    val settings = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + reactContext.packageName)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    reactContext.startActivity(settings)
+                    promise.resolve("needs-permission")
+                    return@Thread
+                }
+                val dir = File(reactContext.cacheDir, "updates").apply { mkdirs() }
+                val safeName = fileName.substringAfterLast('/').ifBlank { "AdvancedCamScan.apk" }
+                val outFile = File(dir, safeName)
+                var currentUrl = url
+                var redirects = 0
+                while (true) {
+                    val conn = URL(currentUrl).openConnection() as HttpURLConnection
+                    conn.instanceFollowRedirects = false
+                    conn.connectTimeout = 30000
+                    conn.readTimeout = 120000
+                    conn.setRequestProperty("User-Agent", "AdvancedCamScan-Android")
+                    conn.connect()
+                    val code = conn.responseCode
+                    if (code in 301..308) {
+                        val loc = conn.getHeaderField("Location")
+                            ?: throw IllegalStateException("رابط التنزيل غير صالح")
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        conn.disconnect()
+                        if (++redirects > 8) throw IllegalStateException("إعادة توجيه كثيرة")
+                        continue
+                    }
+                    if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                    conn.inputStream.use { input ->
+                        FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                    }
+                    conn.disconnect()
+                    break
+                }
+                if (!outFile.exists() || outFile.length() == 0L) {
+                    throw IllegalStateException("الملف المنزّل فارغ")
+                }
+                val uri = FileProvider.getUriForFile(
+                    reactContext, reactContext.packageName + ".fileprovider", outFile)
+                val install = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                reactContext.startActivity(install)
+                promise.resolve("installing")
+            } catch (e: Exception) {
+                promise.reject("UPDATE_FAILED", e.message, e)
             }
         }.start()
     }
