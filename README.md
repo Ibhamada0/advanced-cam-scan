@@ -23,7 +23,7 @@ The app checks for updates automatically on launch, and you can also check manua
 - **Export center** — PDF (A4/A5/A3/Letter/Legal, auto/portrait/landscape, quality levels, watermark, print), JPG, PNG, WEBP, TXT from OCR, **Word DOCX** (structured OCR text with optional embedded page images), and an all-in-one ZIP (PDF + TXT + DOCX + page images). Save to Downloads or share.
 - **OCR** — on-device text recognition in **Arabic** (Tesseract, bundled `ara` data, no internet) and English/Latin (ML Kit), with language picker (Arabic / English / Arabic+English), copy and smart naming. Arabic text exports to TXT and Word with proper RTL paragraphs.
 - **In-app updates** from GitHub Releases.
-- **Themes** — follows the device light/dark theme by default, plus ready color themes (emerald, royal blue, purple, orange, pink, gold, pure light, night, AMOLED black) saved per user.
+- **Themes** — follows the device light/dark theme by default, plus ready color themes (emerald, royal blue, purple, orange, pink, gold, pure light, night, AMOLED black) saved per user. Professional **Tajawal** Arabic font embedded in the app.
 - **Arabic RTL interface**, fully local storage.
 
 ## ⚠️ Known limits
@@ -82,7 +82,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 - **مكتبة مستندات**: بحث وفرز ومجلدات ومفضلة ودمج وتقسيم ونسخ وإعادة ترتيب وقفل برقم سري.
 - **مركز تصدير**: PDF بمقاسات وجودات مختلفة وطباعة، JPG وPNG وWEBP، نص TXT، **Word DOCX**، وZIP شامل.
 - **استخراج نص OCR عربي** على الجهاز بمحرك Tesseract بدون إنترنت، وإنجليزي بـ ML Kit، مع اختيار اللغة (عربي/إنجليزي/عربي+إنجليزي) وتصدير Word باتجاه RTL سليم.
-- **ثيمات كتير**: حسب ثيم الجهاز افتراضيًا (فاتح/ليلي تلقائيًا)، وألوان جاهزة (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، فاتح نقي، ليلي، أسود AMOLED) محفوظة لاختيارك.
+- **ثيمات كتير**: حسب ثيم الجهاز افتراضيًا (فاتح/ليلي تلقائيًا)، وألوان جاهزة (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، فاتح نقي، ليلي، أسود AMOLED) محفوظة لاختيارك، وخط **Tajawal** العربي الاحترافي مضمّن داخل التطبيق.
 - **تحديث من داخل التطبيق** من GitHub، وحفظ محلي كامل.
 
 ## ⚠️ حدود معروفة
