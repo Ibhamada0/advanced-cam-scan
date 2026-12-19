@@ -11,7 +11,7 @@
 
 Get the latest APK from **[Releases](https://github.com/Ibhamada0/advanced-cam-scan/releases/latest)**.
 
-The app checks for updates automatically on launch, and you can also check manually from **About → Check for updates** inside the app. Updates are downloaded from GitHub Releases and installed in place — all releases are signed with the same release key.
+The app checks for updates automatically on launch, and you can also check manually from **About → Check for updates** inside the app. A professional update sheet shows the new/current version, download size, release date and formatted release notes; while downloading it shows a live progress bar with percentage, downloaded/total MB, real network speed and estimated time remaining, with cancel and retry. Updates are downloaded from GitHub Releases and installed in place — all releases are signed with the same release key.
 
 ## ✨ Features
 
@@ -23,8 +23,8 @@ The app checks for updates automatically on launch, and you can also check manua
 - **Export center** — PDF (A4/A5/A3/Letter/Legal, auto/portrait/landscape, quality levels, watermark, print), JPG, PNG, WEBP, TXT from OCR, **Word DOCX** (structured OCR text with optional embedded page images), and an all-in-one ZIP (PDF + TXT + DOCX + page images). Save to Downloads or share.
 - **OCR** — on-device text recognition in **Arabic** (Tesseract, bundled `ara` data, no internet) and English/Latin (ML Kit), with language picker (Arabic / English / Arabic+English), copy and smart naming. Arabic text exports to TXT and Word with proper RTL paragraphs.
 - **Scan-type picker** inside the scan flow (document, ID card, passport, book, QR) with guidance for each mode.
-- **New app icon** — gradient identity with adaptive icon support.
-- **In-app updates** from GitHub Releases.
+- **Royal-blue app icon** — luxury royal gradient, white document with gold scan corners and scan line, all densities + adaptive icon.
+- **Professional in-app updates** from GitHub Releases — version/size/date/notes sheet, live progress with percentage, downloaded MB, network speed and ETA, cancel/retry.
 - **Themes** — appearance (light / dark / follow device, light by default) is fully separate from color themes (emerald, royal blue, purple, orange, pink, gold, black): changing the color never switches dark mode on. Familiar scanner-style home screen with a prominent center scan button. Professional **Tajawal** Arabic font embedded in the app.
 - **Premium interface (v2.5, layout fixes in v2.6, stable corner-drag cropping in v2.7 (no jump/jitter, large touch targets, anti-crossing limits, magnifier): full-width RTL gradient headers with no clipping, no overlapping empty-state/floating buttons, pill tab indicator, fixed adjustment/enhancement sliders, scrollable bottom sheets with fixed Apply/Cancel, full QA review of all screens/flows)** — gradient hero header with live stats, glass quick actions, soft-shadow cards, floating bottom bar with a prominent gradient scan button, and smooth transitions. Arabic RTL, Tajawal font, color themes fully separate from light/dark/system appearance, fully local storage.
 
@@ -73,7 +73,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 
 ## ⬇️ التحميل
 
-نزّل أحدث نسخة من **[Releases](https://github.com/Ibhamada0/advanced-cam-scan/releases/latest)**. التطبيق بيتحقق من التحديثات تلقائيًا عند الفتح، وتقدر تتحقق يدويًا من **حول التطبيق ← التحقق من التحديثات**، والتحديث بيتنزّل من GitHub ويتثبّت فوق النسخة الحالية.
+نزّل أحدث نسخة من **[Releases](https://github.com/Ibhamada0/advanced-cam-scan/releases/latest)**. التطبيق بيتحقق من التحديثات تلقائيًا عند الفتح، وتقدر تتحقق يدويًا من **حول التطبيق ← التحقق من التحديثات**. نافذة تحديث احترافية تعرض الإصدار الجديد والحالي وحجم التحميل وتاريخ الإصدار وملاحظات التحديث، وأثناء التنزيل شريط تقدم بالنسبة والمساحة المنزلة من الحجم الكلي وسرعة النت والوقت المتبقي، مع إلغاء وإعادة محاولة. التحديث بيتنزّل من GitHub ويتثبّت فوق النسخة الحالية.
 
 ## ✨ المميزات
 
@@ -85,7 +85,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 - **مركز تصدير**: PDF بمقاسات وجودات مختلفة وطباعة، JPG وPNG وWEBP، نص TXT، **Word DOCX**، وZIP شامل.
 - **استخراج نص OCR عربي** على الجهاز بمحرك Tesseract بدون إنترنت، وإنجليزي بـ ML Kit، مع اختيار اللغة (عربي/إنجليزي/عربي+إنجليزي) وتصدير Word باتجاه RTL سليم.
 - **ثيمات كتير**: المظهر (فاتح/ليلي/حسب الجهاز، والافتراضي فاتح) منفصل تمامًا عن لون الثيم (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، أسود) — تغيير اللون لا يفعّل الليلي أبدًا، وواجهة جديدة كليًا من الإصدار 2.5 مع إصلاحات تخطيط في 2.6 وسحب زوايا قص ثابت وسلس في 2.7 بدون قفز أو اهتزاز: هيدر بتدرّج لوني وإحصائيات حية، أزرار مسح سريعة زجاجية، بطاقات بظلال ناعمة، شريط سفلي عائم وزر مسح متدرّج بارز في المنتصف، وخط **Tajawal** العربي الاحترافي مضمّن داخل التطبيق.
-- **تحديث من داخل التطبيق** من GitHub، وحفظ محلي كامل.
+- **تحديث احترافي من داخل التطبيق** من GitHub بشريط تقدم وسرعة تحميل ووقت متبقي، وأيقونة ملكية زرقاء فاخرة بلمسة ذهبية، وحفظ محلي كامل.
 
 ## ⚠️ حدود معروفة
 

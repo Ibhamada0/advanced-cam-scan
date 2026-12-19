@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator, Alert, Animated, Dimensions, FlatList, I18nManager, Image,
-  Linking, Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet,
+  DeviceEventEmitter, Linking, Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet,
   Text as RNText, TextInput as RNTextInput, useColorScheme, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -37,7 +37,7 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.7';
+const APP_VERSION = '2.8';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -49,6 +49,32 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 const {width: W} = Dimensions.get('window');
+type UpdateInfo = {version: string; size: number; date: string; notes: string; url: string; name: string};
+type UpdatePhase = 'checking' | 'available' | 'downloading' | 'installing' | 'uptodate' | 'error';
+function fmtMB(bytes: number): string {
+  if (!bytes || bytes < 0) return '—';
+  return (bytes / 1048576).toFixed(bytes >= 104857600 ? 0 : 1) + ' MB';
+}
+function fmtSpeed(bps: number): string {
+  if (!bps || bps <= 0) return '—';
+  if (bps >= 1048576) return (bps / 1048576).toFixed(1) + ' MB/s';
+  return Math.max(1, Math.round(bps / 1024)) + ' KB/s';
+}
+function fmtEta(sec: number): string {
+  if (!sec || sec < 0 || !isFinite(sec)) return '—';
+  if (sec < 60) return Math.ceil(sec) + ' ثانية';
+  const m = Math.floor(sec / 60); const r = Math.ceil(sec % 60);
+  return m + ' دقيقة' + (r ? ' و' + r + ' ثانية' : '');
+}
+function cleanNotes(body: string): string {
+  return String(body || '')
+    .replace(/\r/g, '')
+    .split('\n')
+    .map(l => l.replace(/^#{1,6}\s*/, '').replace(/^[-*]\s+/, '• ').replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').trimEnd())
+    .filter((l, i, a) => l.trim() !== '' || (i > 0 && a[i - 1].trim() !== ''))
+    .join('\n').trim().slice(0, 1500);
+}
+
 
 type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean};
 type Screen = 'home' | 'folders' | 'settings' | 'doc' | 'edit' | 'about' | 'tools';
@@ -431,6 +457,10 @@ export default function App() {
   const [watermarkText, setWatermarkText] = useState('');
   const [showWatermark, setShowWatermark] = useState(false);
   const [noteText, setNoteText] = useState('');
+  const [updatePhase, setUpdatePhase] = useState<UpdatePhase | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState({downloaded: 0, total: 0, percent: 0, speedBps: 0, etaSec: -1});
+  const [updateError, setUpdateError] = useState('');
   const fade = useRef(new Animated.Value(0)).current;
   const fabScale = useRef(new Animated.Value(1)).current;
 
@@ -439,9 +469,28 @@ export default function App() {
     setTimeout(() => setToast(''), 2600);
   }, []);
 
+  const startUpdateDownload = useCallback(async (info: UpdateInfo) => {
+    setUpdatePhase('downloading');
+    setUpdateProgress({downloaded: 0, total: info.size || 0, percent: 0, speedBps: 0, etaSec: -1});
+    try {
+      const r = await Native.downloadAndInstallUpdate(info.url, info.name || 'AdvancedCamScan.apk');
+      if (r === 'cancelled') { setUpdatePhase('available'); return; }
+      if (r === 'needs-permission') {
+        setUpdatePhase('error');
+        setUpdateError('فعّل السماح بتثبيت التطبيقات من Advanced Cam Scan ثم اضغط إعادة المحاولة.');
+        return;
+      }
+      setUpdatePhase('installing');
+      setTimeout(() => setUpdatePhase(null), 2500);
+    } catch (e: any) {
+      setUpdatePhase('error');
+      setUpdateError('تعذر تنزيل التحديث. تأكد من اتصال الإنترنت ثم أعد المحاولة.');
+    }
+  }, []);
+
   const checkForUpdates = useCallback(async (manual: boolean) => {
     try {
-      if (manual) setBusy('جارٍ التحقق من التحديثات…');
+      if (manual) { setUpdatePhase('checking'); setUpdateError(''); }
       const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
         headers: {Accept: 'application/vnd.github+json'},
       });
@@ -449,37 +498,39 @@ export default function App() {
       const rel: any = await res.json();
       const latest = String(rel.tag_name || '').replace(/^v/i, '');
       const asset = (rel.assets || []).find((a: any) => String(a.name || '').toLowerCase().endsWith('.apk'));
-      setBusy('');
       if (latest && compareVersions(latest, APP_VERSION) > 0 && asset?.browser_download_url) {
-        const notes = String(rel.body || '').trim().slice(0, 600);
-        Alert.alert(
-          `تحديث جديد ${latest}`,
-          `إصدارك الحالي ${APP_VERSION}. يوجد إصدار أحدث ${latest} على GitHub.${notes ? '\n\n' + notes : ''}`,
-          [
-            {text: 'لاحقًا', style: 'cancel'},
-            {text: 'تحديث الآن', onPress: async () => {
-              setBusy('جارٍ تنزيل التحديث…');
-              try {
-                const r = await Native.downloadAndInstallUpdate(asset.browser_download_url, asset.name || 'AdvancedCamScan.apk');
-                setBusy('');
-                if (r === 'needs-permission') {
-                  Alert.alert('اسمح بالتثبيت', 'فعّل السماح بتثبيت التطبيقات من Advanced Cam Scan ثم اضغط التحقق من التحديثات مرة أخرى.');
-                }
-              } catch (e: any) {
-                setBusy('');
-                Alert.alert('تعذر التحديث', String(e?.message || e));
-              }
-            }},
-          ],
-        );
+        setUpdateInfo({
+          version: latest,
+          size: Number(asset.size) || 0,
+          date: rel.published_at ? new Date(rel.published_at).toLocaleDateString('ar-EG', {year: 'numeric', month: 'long', day: 'numeric'}) : '',
+          notes: cleanNotes(rel.body || ''),
+          url: asset.browser_download_url,
+          name: asset.name || 'AdvancedCamScan.apk',
+        });
+        setUpdatePhase('available');
       } else if (manual) {
-        showToast(`أنت على أحدث إصدار ${APP_VERSION}`);
+        setUpdatePhase('uptodate');
       }
     } catch (e) {
-      setBusy('');
-      if (manual) Alert.alert('تعذر التحقق من التحديثات', 'تأكد من اتصال الإنترنت ثم حاول مرة أخرى.');
+      if (manual) {
+        setUpdatePhase('error');
+        setUpdateError('تعذر التحقق من التحديثات. تأكد من اتصال الإنترنت ثم أعد المحاولة.');
+      }
     }
-  }, [showToast]);
+  }, []);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('UpdateProgress', (e: any) => {
+      setUpdateProgress({
+        downloaded: Number(e?.downloaded) || 0,
+        total: Number(e?.total) || 0,
+        percent: Math.max(0, Math.min(100, Number(e?.percent) || 0)),
+        speedBps: Number(e?.speedBps) || 0,
+        etaSec: Number(e?.etaSec ?? -1),
+      });
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => { checkForUpdates(false); }, 2500);
@@ -1667,6 +1718,149 @@ export default function App() {
                 <Text style={{color: t.danger, fontWeight: '800'}}>إلغاء</Text>
               </Pressable>
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+
+      <Modal visible={updatePhase !== null} transparent animationType="fade"
+        onRequestClose={() => { if (updatePhase !== 'downloading') setUpdatePhase(null); }}>
+        <View style={s.modalBackdrop}>
+          <View style={[s.modalCard, {maxHeight: '88%'}]}>
+            <View style={{flexDirection: 'row', alignItems: 'center', gap: 13}}>
+              <View style={{width: 54, height: 54, borderRadius: 18, overflow: 'hidden', alignItems: 'center', justifyContent: 'center'}}>
+                <GradientBg from={t.primary} to={t.header} />
+                <Icon name="download" size={27} color="#fff" sw={2.1} />
+              </View>
+              <View style={{flex: 1}}>
+                <Text style={s.modalTitle}>
+                  {updatePhase === 'checking' ? 'جارٍ التحقق من التحديثات'
+                    : updatePhase === 'downloading' ? 'جارٍ تنزيل التحديث'
+                    : updatePhase === 'installing' ? 'اكتمل التنزيل'
+                    : updatePhase === 'uptodate' ? 'أنت على أحدث إصدار'
+                    : updatePhase === 'error' ? 'حدثت مشكلة'
+                    : 'يوجد تحديث جديد'}
+                </Text>
+                <Text style={s.infoText}>
+                  {updateInfo && updatePhase !== 'uptodate'
+                    ? `الإصدار ${updateInfo.version}  •  الحالي ${APP_VERSION}`
+                    : `إصدارك الحالي ${APP_VERSION}`}
+                </Text>
+              </View>
+            </View>
+
+            {updatePhase === 'checking' ? (
+              <View style={{alignItems: 'center', paddingVertical: 30, gap: 14}}>
+                <ActivityIndicator size="large" color={t.primary} />
+                <Text style={s.infoText}>نتحقق من أحدث إصدار على GitHub…</Text>
+              </View>
+            ) : null}
+
+            {updatePhase === 'uptodate' ? (
+              <View style={{alignItems: 'center', paddingVertical: 24, gap: 10}}>
+                <Icon name="check" size={44} color={t.primary} sw={2.4} />
+                <Text style={s.infoText}>لا يوجد إصدار أحدث حاليًا.</Text>
+              </View>
+            ) : null}
+
+            {(updatePhase === 'available' || updatePhase === 'error') && updateInfo ? (
+              <ScrollView style={{marginTop: 14}} showsVerticalScrollIndicator={false}>
+                <View style={{flexDirection: 'row', gap: 9}}>
+                  <View style={{flex: 1, backgroundColor: t.chip, borderRadius: 16, padding: 12, alignItems: 'center'}}>
+                    <Text style={{color: t.sub, fontSize: 11.5, fontWeight: '700'}}>حجم التحميل</Text>
+                    <Text style={{color: t.text, fontSize: 15, fontWeight: '900', marginTop: 3}}>{fmtMB(updateInfo.size)}</Text>
+                  </View>
+                  <View style={{flex: 1, backgroundColor: t.chip, borderRadius: 16, padding: 12, alignItems: 'center'}}>
+                    <Text style={{color: t.sub, fontSize: 11.5, fontWeight: '700'}}>تاريخ الإصدار</Text>
+                    <Text style={{color: t.text, fontSize: 13.5, fontWeight: '900', marginTop: 3}}>{updateInfo.date || '—'}</Text>
+                  </View>
+                </View>
+                {updateInfo.notes ? (
+                  <View style={{marginTop: 14}}>
+                    <Text style={[s.infoTitle, {fontSize: 14}]}>ما الجديد؟</Text>
+                    <Text style={[s.infoText, {lineHeight: 22}]}>{updateInfo.notes}</Text>
+                  </View>
+                ) : null}
+                {updatePhase === 'error' && updateError ? (
+                  <Text style={{color: t.danger, fontSize: 13.5, lineHeight: 21, marginTop: 12, textAlign: 'right', fontWeight: '700'}}>{updateError}</Text>
+                ) : null}
+              </ScrollView>
+            ) : null}
+
+            {updatePhase === 'error' && !updateInfo ? (
+              <Text style={{color: t.danger, fontSize: 13.5, lineHeight: 21, marginTop: 14, textAlign: 'right', fontWeight: '700'}}>{updateError}</Text>
+            ) : null}
+
+            {updatePhase === 'downloading' || updatePhase === 'installing' ? (
+              <View style={{marginTop: 18}}>
+                <View style={{flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between'}}>
+                  <Text style={{color: t.primaryDark, fontSize: 30, fontWeight: '900'}}>
+                    {updatePhase === 'installing' ? '100%' : Math.floor(updateProgress.percent) + '%'}
+                  </Text>
+                  <Text style={{color: t.sub, fontSize: 13, fontWeight: '800'}}>
+                    {fmtMB(updateProgress.downloaded)} / {fmtMB(updateProgress.total || updateInfo?.size || 0)}
+                  </Text>
+                </View>
+                <View style={{height: 13, borderRadius: 999, backgroundColor: t.chip, overflow: 'hidden', marginTop: 9, direction: 'ltr'}}>
+                  <View style={{height: '100%', borderRadius: 999, backgroundColor: t.primary,
+                    width: ((updatePhase === 'installing' ? 100 : updateProgress.percent) + '%') as any}} />
+                </View>
+                <View style={{flexDirection: 'row', gap: 9, marginTop: 13}}>
+                  <View style={{flex: 1, backgroundColor: t.chip, borderRadius: 16, padding: 11, alignItems: 'center'}}>
+                    <Text style={{color: t.sub, fontSize: 11.5, fontWeight: '700'}}>سرعة التحميل</Text>
+                    <Text style={{color: t.text, fontSize: 14.5, fontWeight: '900', marginTop: 2}}>
+                      {updatePhase === 'installing' ? '—' : fmtSpeed(updateProgress.speedBps)}
+                    </Text>
+                  </View>
+                  <View style={{flex: 1, backgroundColor: t.chip, borderRadius: 16, padding: 11, alignItems: 'center'}}>
+                    <Text style={{color: t.sub, fontSize: 11.5, fontWeight: '700'}}>الوقت المتبقي</Text>
+                    <Text style={{color: t.text, fontSize: 14.5, fontWeight: '900', marginTop: 2}}>
+                      {updatePhase === 'installing' ? 'جارٍ فتح المثبت…' : fmtEta(updateProgress.etaSec)}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={[s.infoText, {textAlign: 'center', marginTop: 12}]}>
+                  {updatePhase === 'installing' ? 'اكتمل التنزيل، جارٍ فتح المثبت…' : 'لا تغلق التطبيق أثناء التنزيل.'}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={{flexDirection: 'row', gap: 10, marginTop: 18}}>
+              {updatePhase === 'available' && updateInfo ? (<>
+                <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]}
+                  onPress={() => startUpdateDownload(updateInfo)}>
+                  <Icon name="download" size={18} color="#fff" />
+                  <Text style={s.primaryBtnText}>تحديث الآن</Text>
+                </Pressable>
+                <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setUpdatePhase(null)}>
+                  <Text style={{color: t.text, fontWeight: '800', fontSize: 15}}>لاحقًا</Text>
+                </Pressable>
+              </>) : null}
+              {updatePhase === 'downloading' ? (
+                <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => { Native.cancelUpdateDownload?.().catch(() => {}); }}>
+                  <Text style={{color: t.danger, fontWeight: '900', fontSize: 15}}>إلغاء التحميل</Text>
+                </Pressable>
+              ) : null}
+              {updatePhase === 'error' ? (<>
+                <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]}
+                  onPress={() => updateInfo ? startUpdateDownload(updateInfo) : checkForUpdates(true)}>
+                  <Text style={s.primaryBtnText}>إعادة المحاولة</Text>
+                </Pressable>
+                <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setUpdatePhase(null)}>
+                  <Text style={{color: t.text, fontWeight: '800', fontSize: 15}}>إغلاق</Text>
+                </Pressable>
+              </>) : null}
+              {updatePhase === 'uptodate' ? (
+                <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={() => setUpdatePhase(null)}>
+                  <Text style={s.primaryBtnText}>تمام</Text>
+                </Pressable>
+              ) : null}
+              {updatePhase === 'checking' ? (
+                <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setUpdatePhase(null)}>
+                  <Text style={{color: t.text, fontWeight: '800', fontSize: 15}}>إلغاء</Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </View>
       </Modal>

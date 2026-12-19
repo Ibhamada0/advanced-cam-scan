@@ -27,6 +27,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.bridge.ReadableArray
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -73,6 +74,36 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
 
     private var pendingPromise: Promise? = null
     private var pendingKind: String? = null
+    @Volatile private var updateCancelled = false
+    @Volatile private var updateConnection: HttpURLConnection? = null
+
+    private fun emitUpdateProgress(downloaded: Long, total: Long, speedBps: Double) {
+        try {
+            val eta = if (speedBps > 0 && total > downloaded) (total - downloaded) / speedBps else -1.0
+            val params = Arguments.createMap().apply {
+                putDouble("downloaded", downloaded.toDouble())
+                putDouble("total", total.toDouble())
+                putDouble("percent", if (total > 0) downloaded * 100.0 / total else -1.0)
+                putDouble("speedBps", speedBps)
+                putDouble("etaSec", eta)
+            }
+            reactContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit("UpdateProgress", params)
+        } catch (e: Exception) { /* JS may not be listening yet */ }
+    }
+
+    @ReactMethod
+    fun addListener(eventName: String) { /* required for DeviceEventEmitter */ }
+
+    @ReactMethod
+    fun removeListeners(count: Double) { /* required for DeviceEventEmitter */ }
+
+    @ReactMethod
+    fun cancelUpdateDownload(promise: Promise) {
+        updateCancelled = true
+        try { updateConnection?.disconnect() } catch (e: Exception) {}
+        promise.resolve("cancel-requested")
+    }
 
     init { reactContext.addActivityEventListener(this) }
 
@@ -265,13 +296,15 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 val dir = File(reactContext.cacheDir, "updates").apply { mkdirs() }
                 val safeName = fileName.substringAfterLast('/').ifBlank { "AdvancedCamScan.apk" }
                 val outFile = File(dir, safeName)
+                updateCancelled = false
                 var currentUrl = url
                 var redirects = 0
                 while (true) {
                     val conn = URL(currentUrl).openConnection() as HttpURLConnection
+                    updateConnection = conn
                     conn.instanceFollowRedirects = false
                     conn.connectTimeout = 30000
-                    conn.readTimeout = 120000
+                    conn.readTimeout = 60000
                     conn.setRequestProperty("User-Agent", "AdvancedCamScan-Android")
                     conn.connect()
                     val code = conn.responseCode
@@ -284,10 +317,38 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                         continue
                     }
                     if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                    val total = conn.contentLengthLong
+                    var downloaded = 0L
+                    var speed = 0.0
+                    var lastEmit = 0L
+                    var lastBytes = 0L
+                    var lastTime = System.currentTimeMillis()
+                    emitUpdateProgress(0, total, 0.0)
                     conn.inputStream.use { input ->
-                        FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                        FileOutputStream(outFile).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                if (updateCancelled) throw InterruptedException("cancelled")
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                downloaded += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmit >= 200) {
+                                    val dt = (now - lastTime) / 1000.0
+                                    if (dt > 0) {
+                                        val instant = (downloaded - lastBytes) / dt
+                                        speed = if (speed == 0.0) instant else speed * 0.6 + instant * 0.4
+                                    }
+                                    lastBytes = downloaded; lastTime = now; lastEmit = now
+                                    emitUpdateProgress(downloaded, total, speed)
+                                }
+                            }
+                        }
                     }
+                    emitUpdateProgress(downloaded, if (total > 0) total else downloaded, speed)
                     conn.disconnect()
+                    updateConnection = null
                     break
                 }
                 if (!outFile.exists() || outFile.length() == 0L) {
@@ -302,8 +363,14 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 }
                 reactContext.startActivity(install)
                 promise.resolve("installing")
+            } catch (e: InterruptedException) {
+                try { File(File(reactContext.cacheDir, "updates"), fileName.substringAfterLast('/')).delete() } catch (_: Exception) {}
+                promise.resolve("cancelled")
             } catch (e: Exception) {
-                promise.reject("UPDATE_FAILED", e.message, e)
+                if (updateCancelled) promise.resolve("cancelled")
+                else promise.reject("UPDATE_FAILED", e.message, e)
+            } finally {
+                updateConnection = null
             }
         }.start()
     }
