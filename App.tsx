@@ -37,7 +37,7 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.3';
+const APP_VERSION = '2.4';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -74,17 +74,15 @@ const mk = (primary: string, primaryDark: string, header: string, onHeader: stri
   light: {bg: bgL, card: '#FFFFFF', text: '#141A24', sub: '#5F6B7A', line: '#E4E9F0', primary, primaryDark, soft: softL, danger: '#E5484D', header, onHeader, chip: softL},
   dark: {bg: bgD, card: '#171E28', text: '#EEF3F8', sub: '#9AA8B8', line: '#26313F', primary, primaryDark: primary, soft: softD, danger: '#FF6B6F', header, onHeader, chip: '#1E2836'},
 });
-const THEMES: {key: string; label: string; swatch: string; force?: 'light' | 'dark'; palettes: {light: Theme; dark: Theme}}[] = [
-  {key: 'system', label: 'حسب الجهاز', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
+// ثيمات ألوان فقط — منفصلة تمامًا عن وضع فاتح/ليلي/حسب الجهاز
+const THEMES: {key: string; label: string; swatch: string; palettes: {light: Theme; dark: Theme}}[] = [
   {key: 'green', label: 'زمردي', swatch: '#0B9B7E', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
   {key: 'blue', label: 'ملكي', swatch: '#2563EB', palettes: mk('#2563EB', '#1D4ED8', '#12275E', '#B9CDFF', '#E4EBFE', '#16294F', '#F2F5FC', '#0B111E')},
   {key: 'purple', label: 'بنفسجي', swatch: '#7C3AED', palettes: mk('#7C3AED', '#6D28D9', '#2E1065', '#D3BFFF', '#EFE7FE', '#2A1850', '#F6F2FC', '#120B20')},
   {key: 'orange', label: 'برتقالي', swatch: '#EA580C', palettes: mk('#EA580C', '#C2410C', '#571F04', '#FFC9A3', '#FDEBDD', '#47220D', '#FBF5F0', '#1A110A')},
   {key: 'pink', label: 'وردي', swatch: '#DB2777', palettes: mk('#DB2777', '#BE185D', '#500724', '#FBC0DA', '#FCE7F1', '#471228', '#FBF2F7', '#1B0C14')},
   {key: 'gold', label: 'ذهبي', swatch: '#B8860B', palettes: mk('#B8860B', '#96690A', '#3D2C02', '#F2D98C', '#F7EFD2', '#3A2E10', '#FAF7EE', '#171208')},
-  {key: 'light', label: 'فاتح', swatch: '#E8EDF3', force: 'light', palettes: mk('#0B9B7E', '#07755F', '#0A3D34', '#A9D8CE', '#E2F4EF', '#12332B', '#FFFFFF', '#0C1412')},
-  {key: 'dark', label: 'ليلي', swatch: '#1B2A26', force: 'dark', palettes: mk('#17C39E', '#0B9B7E', '#081F1B', '#8FD8C6', '#E2F4EF', '#12332B', '#F3F7F5', '#0C1412')},
-  {key: 'amoled', label: 'AMOLED', swatch: '#000000', force: 'dark', palettes: {
+  {key: 'amoled', label: 'أسود', swatch: '#000000', palettes: {
     light: mk('#17C39E', '#0B9B7E', '#000000', '#8FD8C6', '#E2F4EF', '#0A1F1A', '#FFFFFF', '#000000').light,
     dark: {bg: '#000000', card: '#0A0A0A', text: '#F5F5F5', sub: '#9A9A9A', line: '#222222', primary: '#17C39E', primaryDark: '#17C39E', soft: '#0A1F1A', danger: '#FF6B6F', header: '#000000', onHeader: '#8FD8C6', chip: '#141414'},
   }},
@@ -138,6 +136,7 @@ function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; siz
     archive: (<><Rect x="3" y="4" width="18" height="5" rx="1" /><Path d="M5 9v11h14V9M10 13h4" /></>),
     info: (<><Circle cx="12" cy="12" r="9" /><Path d="M12 11v6M12 7.5h.01" /></>),
     checkSquare: (<><Rect x="4" y="4" width="16" height="16" rx="3" /><Path d="M8 12.5l3 3 5-6" /></>),
+    more: (<><Circle cx="12" cy="5" r="1.4" /><Circle cx="12" cy="12" r="1.4" /><Circle cx="12" cy="19" r="1.4" /></>),
     copy: (<><Rect x="9" y="9" width="11" height="11" rx="2" /><Path d="M5 15V6a2 2 0 0 1 2-2h9" /></>),
   };
   return (
@@ -238,19 +237,22 @@ function DrawingPad({strokes, setStrokes, color, bg}: any) {
 
 export default function App() {
   const systemScheme = useColorScheme();
-  const [themeChoice, setThemeChoice] = useState('system');
+  // فصل كامل: لون الثيم شيء، ووضع فاتح/ليلي/حسب الجهاز شيء آخر.
+  // تغيير اللون لا يغيّر الوضع أبدًا، والافتراضي فاتح مثل تطبيقات المسح المألوفة.
+  const [colorTheme, setColorTheme] = useState('green');
+  const [appearance, setAppearance] = useState<'light' | 'dark' | 'system'>('light');
   const [ocrLang, setOcrLang] = useState('ara');
-  const activeTheme = THEMES.find(x => x.key === themeChoice) || THEMES[0];
-  const darkMode = activeTheme.force ? activeTheme.force === 'dark' : systemScheme === 'dark';
+  const activeTheme = THEMES.find(x => x.key === colorTheme) || THEMES[0];
+  const darkMode = appearance === 'dark' || (appearance === 'system' && systemScheme === 'dark');
   const t: Theme = darkMode ? activeTheme.palettes.dark : activeTheme.palettes.light;
-  const toggleDark = () => setThemeChoice(darkMode ? 'light' : 'dark');
+  const toggleDark = () => setAppearance(darkMode ? 'light' : 'dark');
   const [docs, setDocs] = useState<Doc[]>([]);
   const [folders, setFolders] = useState<string[]>(DEFAULT_FOLDERS);
   const [screen, setScreen] = useState<Screen>('home');
   const [query, setQuery] = useState('');
   const [folder, setFolder] = useState('الكل');
   const [sortNew, setSortNew] = useState(true);
-  const [grid, setGrid] = useState(true);
+  const [grid, setGrid] = useState(false);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [pageIdx, setPageIdx] = useState(0);
   const [busy, setBusy] = useState('');
@@ -348,7 +350,18 @@ export default function App() {
           const s = JSON.parse(raw);
           setDocs(s.docs || []);
           setFolders(s.folders?.length ? s.folders : DEFAULT_FOLDERS);
-          setThemeChoice(s.themeChoice || (s.darkMode ? 'dark' : 'system'));
+          // ترحيل من الإعداد القديم المدمج: اللون وحده لا يفعّل الليلي.
+          if (s.colorTheme || s.appearance) {
+            setColorTheme(THEMES.some(x => x.key === s.colorTheme) ? s.colorTheme : 'green');
+            setAppearance(['light', 'dark', 'system'].includes(s.appearance) ? s.appearance : 'light');
+          } else if (s.themeChoice === 'dark' || s.darkMode) {
+            setColorTheme('green'); setAppearance('dark');
+          } else if (s.themeChoice === 'amoled') {
+            setColorTheme('amoled'); setAppearance('dark');
+          } else {
+            setColorTheme(THEMES.some(x => x.key === s.themeChoice) ? s.themeChoice : 'green');
+            setAppearance('light');
+          }
           setOcrLang(s.ocrLang || 'ara');
           // v2.3 quality fix: aggressive auto-enhance was destroying scans.
           // Force it OFF once for existing users; they can re-enable the new
@@ -371,8 +384,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, themeChoice, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash, qualityFixV23: true})).catch(() => {});
-  }, [docs, folders, themeChoice, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
+    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, colorTheme, appearance, themeChoice: colorTheme, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash, qualityFixV23: true})).catch(() => {});
+  }, [docs, folders, colorTheme, appearance, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
 
   useEffect(() => {
     fade.setValue(0);
@@ -703,10 +716,10 @@ export default function App() {
         <View style={s.headerRow}>
           <View style={{flex: 1}}>
             <Text style={s.headerTitle}>Advanced Cam Scan</Text>
-            <Text style={s.headerSub}>ACS • قص ذكي • OCR عربي • PDF وWord</Text>
+            <Text style={s.headerSub}>{docs.length} مستند • {totalPages} صفحة</Text>
           </View>
-          <Pressable style={s.headerIconBtn} onPress={toggleDark}>
-            <Icon name={darkMode ? 'sun' : 'moon'} size={21} color="#fff" />
+          <Pressable style={s.headerIconBtn} onPress={() => setScreen('settings')}>
+            <Icon name="settings" size={21} color={t.text} />
           </Pressable>
         </View>
         <View style={s.searchBox}>
@@ -719,13 +732,6 @@ export default function App() {
             <Pressable onPress={() => setQuery('')}><Icon name="x" size={17} color={t.sub} /></Pressable>
           ) : null}
         </View>
-        <View style={s.statsRow}>
-          <View style={s.stat}><Text style={s.statNum}>{docs.length}</Text><Text style={s.statLbl}>مستند</Text></View>
-          <View style={s.statDivider} />
-          <View style={s.stat}><Text style={s.statNum}>{totalPages}</Text><Text style={s.statLbl}>صفحة</Text></View>
-          <View style={s.statDivider} />
-          <View style={s.stat}><Text style={s.statNum}>{folders.length - 1}</Text><Text style={s.statLbl}>مجلد</Text></View>
-        </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 9, paddingTop: 14}}>
           {[
             ['scan', 'مستند', () => doScanMode('document')],
@@ -737,11 +743,11 @@ export default function App() {
           ].map(([icon, label, action]: any) => (
             <Pressable key={label} onPress={action} style={{
               flexDirection: 'row', alignItems: 'center', gap: 7,
-              backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 999,
+              backgroundColor: t.soft, borderRadius: 999, borderWidth: 1, borderColor: t.line,
               paddingHorizontal: 14, paddingVertical: 10,
             }}>
-              <Icon name={icon} size={18} color="#fff" />
-              <Text style={{color: '#fff', fontWeight: '800', fontSize: 13}}>{label}</Text>
+              <Icon name={icon} size={18} color={t.primaryDark} />
+              <Text style={{color: t.text, fontWeight: '800', fontSize: 13}}>{label}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -818,7 +824,9 @@ export default function App() {
                 <Text style={s.docTitle} numberOfLines={1}>{doc.title}</Text>
                 <Text style={s.docMeta}>{fmtDate(doc.updatedAt)} • {doc.pages.length} صفحة • {doc.folder}</Text>
               </View>
-              <Icon name="back" size={18} color={t.sub} />
+              <Pressable style={s.iconBtn} onPress={() => setSheetDoc(doc)}>
+                <Icon name="more" size={19} color={t.sub} />
+              </Pressable>
             </Pressable>
           )}
         />
@@ -882,13 +890,19 @@ export default function App() {
       <Text style={s.screenTitle}>الإعدادات</Text>
       <Text style={s.screenSub}>Advanced Cam Scan — نسخة محلية بدون حساب</Text>
       <View style={s.infoCard}>
-        <Text style={s.infoTitle}>ثيم التطبيق</Text>
-        <Text style={s.infoText}>الافتراضي يتبع فاتح/ليلي الجهاز تلقائيًا، أو اختر لونًا ثابتًا.</Text>
+        <Text style={s.infoTitle}>المظهر</Text>
+        <Text style={s.infoText}>الوضع منفصل عن لون الثيم: تغيير اللون لا يفعّل الليلي أبدًا.</Text>
+        <View style={{flexDirection: 'row', gap: 8, marginTop: 12}}>
+          {([['light', 'فاتح'], ['dark', 'ليلي'], ['system', 'حسب الجهاز']] as const).map(([key, label]) => (
+            <Chip key={key} label={label} active={appearance === key} onPress={() => setAppearance(key)} />
+          ))}
+        </View>
+        <Text style={[s.infoTitle, {marginTop: 18}]}>لون الثيم</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', marginTop: 12, marginHorizontal: -4}}>
           {THEMES.map(th => {
-            const selected = themeChoice === th.key;
+            const selected = colorTheme === th.key;
             return (
-              <Pressable key={th.key} onPress={() => setThemeChoice(th.key)}
+              <Pressable key={th.key} onPress={() => setColorTheme(th.key)}
                 style={{width: '20%', paddingHorizontal: 4, marginBottom: 8}}>
                 <View style={{alignItems: 'center', paddingVertical: 9, paddingHorizontal: 2, borderRadius: 14,
                   backgroundColor: selected ? t.soft : 'transparent',
@@ -912,7 +926,7 @@ export default function App() {
           })}
         </View>
       </View>
-      <SettingRow icon="moon" title="الوضع الليلي" sub="تبديل يدوي سريع بين الفاتح والليلي" value={darkMode} onToggle={toggleDark} />
+      <SettingRow icon="moon" title="الوضع الليلي" sub="مفتاح سريع — لا يتأثر بتغيير لون الثيم" value={darkMode} onToggle={toggleDark} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>لغة استخراج النص OCR</Text>
         <Text style={s.infoText}>العربي Tesseract والإنجليزي ML Kit — على الجهاز بدون إنترنت.</Text>
@@ -1119,12 +1133,14 @@ export default function App() {
         />
 
         <View style={s.docActions}>
-          <ToolBtn icon="scan" label="مسح صفحة" onPress={() => doScanMode('document', doc)} />
-          <ToolBtn icon="image" label="استيراد" onPress={() => doImport(doc)} />
+          <ToolBtn icon="edit" label="تحرير" onPress={() => { setPageIdx(0); setScreen('edit'); }} />
           <ToolBtn icon="download" label="تصدير" onPress={() => {
             setExportPageSize(defaultPageSize); setExportQuality(pdfQuality); setExportDoc(doc);
           }} />
-          <ToolBtn icon="file" label="PDF سريع" onPress={() => exportPdf(doc)} />
+          <ToolBtn icon="share" label="مشاركة" onPress={() => exportPdf(doc)} />
+          <ToolBtn icon="text" label="OCR" onPress={() => { setPageIdx(0); setScreen('edit'); }} />
+          <ToolBtn icon="scan" label="إضافة صفحة" onPress={() => doScanMode('document', doc)} />
+          <ToolBtn icon="image" label="استيراد" onPress={() => doImport(doc)} />
           <ToolBtn icon="wand" label="تسمية ذكية" onPress={() => smartRename(doc)} />
           <ToolBtn icon="copy" label="نسخ المستند" onPress={() => duplicateDoc(doc)} />
           <ToolBtn icon="split" label="تقسيم هنا" onPress={() => splitDocAt(doc, Math.ceil(doc.pages.length / 2))} />
@@ -1255,7 +1271,7 @@ export default function App() {
 
   return (
     <View style={[s.root, {direction: 'rtl'}]}>
-      <StatusBar barStyle="light-content" backgroundColor={t.header} />
+      <StatusBar barStyle={darkMode ? 'light-content' : 'dark-content'} backgroundColor={t.card} />
       <Animated.View style={{flex: 1, opacity: fade, transform: [{translateY: fade.interpolate({inputRange: [0, 1], outputRange: [10, 0]})}]}}>
         {screen === 'home' && renderHome()}
         {screen === 'folders' && renderFolders()}
@@ -1637,12 +1653,12 @@ export default function App() {
 function styles(t: Theme) {
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: t.bg, direction: 'rtl'},
-    header: {backgroundColor: t.header, paddingTop: 18, paddingHorizontal: 18, paddingBottom: 16, borderBottomLeftRadius: 26, borderBottomRightRadius: 26},
+    header: {backgroundColor: t.card, paddingTop: 16, paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: t.line},
     headerRow: {flexDirection: 'row', alignItems: 'center'},
-    headerTitle: {color: '#fff', fontSize: 26, fontWeight: '900', textAlign: 'right'},
-    headerSub: {color: t.onHeader, fontSize: 13, marginTop: 3, textAlign: 'right'},
-    headerIconBtn: {width: 42, height: 42, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center'},
-    searchBox: {flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: t.card, borderRadius: 16, paddingHorizontal: 14, height: 50, marginTop: 16},
+    headerTitle: {color: t.text, fontSize: 21, fontWeight: '900', textAlign: 'right'},
+    headerSub: {color: t.sub, fontSize: 12.5, marginTop: 2, textAlign: 'right'},
+    headerIconBtn: {width: 40, height: 40, borderRadius: 20, backgroundColor: t.chip, alignItems: 'center', justifyContent: 'center'},
+    searchBox: {flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: t.chip, borderRadius: 999, paddingHorizontal: 16, height: 46, marginTop: 14},
     searchInput: {flex: 1, color: t.text, fontSize: 15, textAlign: 'right', padding: 0},
     statsRow: {flexDirection: 'row', alignItems: 'center', marginTop: 16, backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 16, paddingVertical: 10},
     stat: {flex: 1, alignItems: 'center'},
@@ -1670,8 +1686,8 @@ function styles(t: Theme) {
     favBadge: {position: 'absolute', top: 18, right: 18, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center'},
     docTitle: {color: t.text, fontSize: 15, fontWeight: '800', marginTop: 10, textAlign: 'right'},
     docMeta: {color: t.sub, fontSize: 12, lineHeight: 17, marginTop: 2, textAlign: 'right'},
-    docRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 17, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: t.line},
-    docRowThumb: {width: 56, height: 70, borderRadius: 10, backgroundColor: t.chip},
+    docRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 14, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: t.line},
+    docRowThumb: {width: 52, height: 66, borderRadius: 8, backgroundColor: t.chip, borderWidth: 1, borderColor: t.line},
     screenTitle: {color: t.text, fontSize: 24, fontWeight: '900', textAlign: 'right'},
     screenSub: {color: t.sub, fontSize: 13, marginTop: 3, marginBottom: 13, textAlign: 'right'},
     folderRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 16, padding: 13, marginBottom: 10, borderWidth: 1, borderColor: t.line},
@@ -1691,8 +1707,8 @@ function styles(t: Theme) {
     pageNum: {position: 'absolute', bottom: 16, left: 16, minWidth: 26, height: 26, borderRadius: 13, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7},
     pageNumText: {color: '#fff', fontSize: 12.5, fontWeight: '900'},
     docActions: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line, paddingVertical: 10, paddingHorizontal: 6},
-    toolBtn: {alignItems: 'center', width: W / 3 - 14, paddingVertical: 6},
-    toolIcon: {width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
+    toolBtn: {alignItems: 'center', width: W / 5 - 8, paddingVertical: 6},
+    toolIcon: {width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center'},
     toolLabel: {color: t.text, fontSize: 12, fontWeight: '700', marginTop: 6},
     editImageWrap: {flex: 1, marginHorizontal: 16, marginVertical: 8, borderRadius: 20, overflow: 'hidden', backgroundColor: t.card, borderWidth: 1, borderColor: t.line},
     editImage: {flex: 1, width: '100%'},
@@ -1701,11 +1717,11 @@ function styles(t: Theme) {
     filterThumb: {width: 84, height: 84, borderRadius: 15, backgroundColor: t.chip, borderWidth: 2, borderColor: t.line},
     filterLabel: {color: t.text, fontSize: 13, fontWeight: '800', marginTop: 7},
     filterHint: {color: t.sub, fontSize: 11, marginTop: 1},
-    tabBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line, paddingTop: 8, paddingBottom: 12, paddingHorizontal: 10},
+    tabBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line, paddingTop: 7, paddingBottom: 10, paddingHorizontal: 6, elevation: 8},
     tabBtn: {alignItems: 'center', gap: 3, minWidth: 72},
     tabLabel: {color: t.sub, fontSize: 12},
     fabWrap: {position: 'absolute', bottom: 44, alignSelf: 'center', zIndex: 20},
-    fab: {width: 72, height: 72, borderRadius: 36, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: t.bg, shadowColor: t.primaryDark, shadowOpacity: 0.45, shadowRadius: 14, shadowOffset: {width: 0, height: 7}, elevation: 9},
+    fab: {width: 66, height: 66, borderRadius: 33, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: t.bg, shadowColor: t.primaryDark, shadowOpacity: 0.45, shadowRadius: 14, shadowOffset: {width: 0, height: 7}, elevation: 9},
     importFab: {position: 'absolute', bottom: 58, left: 22, width: 52, height: 52, borderRadius: 26, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', elevation: 5, zIndex: 19},
     busyOverlay: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', zIndex: 50},
     busyCard: {backgroundColor: t.card, borderRadius: 20, paddingHorizontal: 30, paddingVertical: 24, alignItems: 'center', gap: 14},
