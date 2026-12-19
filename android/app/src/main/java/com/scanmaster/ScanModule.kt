@@ -205,7 +205,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                                     bmp.eraseColor(Color.WHITE)
                                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                     val f = File(dir, "pdf_${System.currentTimeMillis()}_$i.jpg")
-                                    FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 96, it) }
+                                    FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
                                     bmp.recycle()
                                     out.pushString(f.absolutePath)
                                 }
@@ -395,7 +395,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     private fun saveBitmap(bmp: Bitmap, prefix: String): String {
         val dir = File(reactContext.cacheDir, "processed").apply { mkdirs() }
         val f = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
-        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 96, it) }
+        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
         return f.absolutePath
     }
 
@@ -488,9 +488,9 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 val result = when (filter) {
                     "enhance" -> matrixFilter(src, contrastMatrix(1.12f, 6f, 0.97f))
                     "gray" -> matrixFilter(src, contrastMatrix(1.08f, 4f, 0f))
-                    "bw" -> adaptiveThreshold(src)
-                    "magic" -> sharpenBitmap(blendBitmap(src, magicColor(src), 0.55f), 0.28f)
-                    "document" -> matrixFilter(blendBitmap(src, magicColor(src), 0.7f), contrastMatrix(1.15f, 8f, 0.6f))
+                    "bw" -> enhanceModeBitmap(src, "bw", 0.9f)
+                    "magic" -> enhanceModeBitmap(src, "natural", 0.8f)
+                    "document" -> enhanceModeBitmap(src, "document", 0.85f)
                     "photo" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.06f, 3f, 1.1f)), 0.25f)
                     "vivid" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.12f, 2f, 1.32f)), 0.3f)
                     "warm" -> temperatureFilter(src, 18f)
@@ -753,6 +753,150 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 val src = loadBitmap(path, 4200)
                 promise.resolve(saveBitmap(autoEnhanceBitmap(src, strength.toFloat()), "smart"))
             } catch (e: Exception) { promise.reject("ENHANCE_FAILED", e.message, e) }
+        }.start()
+    }
+
+
+    // ---------- premium crop + enhancement (v2.4) ----------
+
+    /** Gentle denoise: blend a slightly smoothed copy, keeps text edges. */
+    private fun denoiseLight(src: Bitmap, alpha: Float): Bitmap {
+        if (alpha <= 0f) return src
+        val small = Bitmap.createScaledBitmap(src, max(8, src.width / 2), max(8, src.height / 2), true)
+        val smooth = Bitmap.createScaledBitmap(small, src.width, src.height, true)
+        return blendBitmap(src, smooth, alpha.coerceIn(0f, 0.35f))
+    }
+
+    private fun enhanceModeBitmap(src: Bitmap, mode: String, strength: Float): Bitmap {
+        val s = strength.coerceIn(0f, 1f)
+        if (s <= 0.01f || mode == "original") return src
+        return when (mode) {
+            // طبيعي: إزالة ظل جزئية ممزوجة، ألوان وأختام محفوظة
+            "natural", "magic", "enhance" -> {
+                var out = denoiseLight(src, 0.12f * s)
+                out = blendBitmap(out, magicColor(out), 0.42f * s)
+                out = matrixFilter(out, contrastMatrix(1f + 0.07f * s, 3f * s, 1f - 0.02f * s))
+                sharpenBitmap(out, 0.22f * s)
+            }
+            // مستند: تبييض خلفية أقوى لكن ممزوج حتى لا يحترق النص
+            "document" -> {
+                var out = blendBitmap(src, magicColor(src), 0.68f * s)
+                out = matrixFilter(out, contrastMatrix(1f + 0.11f * s, 6f * s, 1f - 0.35f * s))
+                sharpenBitmap(out, 0.3f * s)
+            }
+            // أبيض وأسود ناعم: عتبة متكيفة ممزوجة مع رمادي حتى لا تضيع التفاصيل
+            "bw" -> {
+                val gray = matrixFilter(src, contrastMatrix(1.06f, 3f, 0f))
+                blendBitmap(gray, adaptiveThreshold(src), 0.55f + 0.45f * s)
+            }
+            "gray" -> matrixFilter(src, contrastMatrix(1f + 0.06f * s, 3f * s, 0f))
+            // صورة: ألوان طبيعية وحدة خفيفة
+            "photo", "vivid" -> {
+                var out = denoiseLight(src, 0.1f * s)
+                out = matrixFilter(out, contrastMatrix(1f + 0.05f * s, 2f * s, 1f + 0.12f * s))
+                sharpenBitmap(out, 0.25f * s)
+            }
+            else -> autoEnhanceBitmap(src, s)
+        }
+    }
+
+    @ReactMethod
+    fun enhancePreview(path: String, mode: String, strength: Double, promise: Promise) {
+        Thread {
+            try {
+                val src = loadBitmap(path, 4200)
+                promise.resolve(saveBitmap(enhanceModeBitmap(src, mode, strength.toFloat()), "preview"))
+            } catch (e: Exception) { promise.reject("ENHANCE_FAILED", e.message, e) }
+        }.start()
+    }
+
+    /**
+     * Real edge-based corner detection for gallery imports: gradient magnitude
+     * on a downscaled copy, extreme edge points form the document quad,
+     * expanded by a safety margin so content is never clipped.
+     * Returns normalized [x1,y1,x2,y2,x3,y3,x4,y4] (TL,TR,BR,BL).
+     */
+    @ReactMethod
+    fun detectCorners(path: String, promise: Promise) {
+        Thread {
+            try {
+                val full = loadBitmap(path, 900)
+                val w = full.width; val h = full.height
+                val px = IntArray(w * h); full.getPixels(px, 0, w, 0, 0, w, h)
+                val gray = FloatArray(w * h)
+                for (i in px.indices) {
+                    val c = px[i]
+                    gray[i] = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+                }
+                var tl = floatArrayOf(0.04f, 0.04f); var tr = floatArrayOf(0.96f, 0.04f)
+                var br = floatArrayOf(0.96f, 0.96f); var bl = floatArrayOf(0.04f, 0.96f)
+                var bestTl = Float.MAX_VALUE; var bestTr = -Float.MAX_VALUE
+                var bestBr = -Float.MAX_VALUE; var bestBl = Float.MAX_VALUE
+                var edgeCount = 0
+                val thresh = 42f
+                for (y in 2 until h - 2) {
+                    for (x in 2 until w - 2) {
+                        val i = y * w + x
+                        val gx = gray[i + 1] - gray[i - 1]
+                        val gy = gray[i + w] - gray[i - w]
+                        if (kotlin.math.abs(gx) + kotlin.math.abs(gy) < thresh) continue
+                        edgeCount++
+                        val nx = x.toFloat() / w; val ny = y.toFloat() / h
+                        val sum = nx + ny; val diff = nx - ny
+                        if (sum < bestTl) { bestTl = sum; tl = floatArrayOf(nx, ny) }
+                        if (diff > bestTr) { bestTr = diff; tr = floatArrayOf(nx, ny) }
+                        if (sum > bestBr) { bestBr = sum; br = floatArrayOf(nx, ny) }
+                        if (diff < bestBl) { bestBl = diff; bl = floatArrayOf(nx, ny) }
+                    }
+                }
+                // Safety margin: expand quad outward from centroid by 2.5%
+                val cx = (tl[0] + tr[0] + br[0] + bl[0]) / 4f
+                val cy = (tl[1] + tr[1] + br[1] + bl[1]) / 4f
+                fun expand(p: FloatArray): FloatArray = floatArrayOf(
+                    (cx + (p[0] - cx) * 1.025f).coerceIn(0f, 1f),
+                    (cy + (p[1] - cy) * 1.025f).coerceIn(0f, 1f))
+                val out = Arguments.createArray()
+                for (p in listOf(expand(tl), expand(tr), expand(br), expand(bl))) {
+                    out.pushDouble(p[0].toDouble()); out.pushDouble(p[1].toDouble())
+                }
+                val result = Arguments.createMap()
+                result.putArray("corners", out)
+                result.putBoolean("detected", edgeCount > (w * h) / 200)
+                promise.resolve(result)
+            } catch (e: Exception) { promise.reject("DETECT_FAILED", e.message, e) }
+        }.start()
+    }
+
+    /** High-quality perspective crop from normalized corners (TL,TR,BR,BL). */
+    @ReactMethod
+    fun perspectiveCrop(path: String, corners: ReadableArray, promise: Promise) {
+        Thread {
+            try {
+                val src = loadBitmap(path, 4200)
+                val w = src.width.toFloat(); val h = src.height.toFloat()
+                val srcPts = FloatArray(8)
+                for (i in 0 until 4) {
+                    srcPts[i * 2] = (corners.getDouble(i * 2).toFloat().coerceIn(0f, 1f)) * w
+                    srcPts[i * 2 + 1] = (corners.getDouble(i * 2 + 1).toFloat().coerceIn(0f, 1f)) * h
+                }
+                fun dist(a: Int, b: Int): Float {
+                    val dx = srcPts[a * 2] - srcPts[b * 2]; val dy = srcPts[a * 2 + 1] - srcPts[b * 2 + 1]
+                    return kotlin.math.sqrt(dx * dx + dy * dy)
+                }
+                val outW = max(200, ((dist(0, 1) + dist(3, 2)) / 2f).toInt())
+                val outH = max(200, ((dist(0, 3) + dist(1, 2)) / 2f).toInt())
+                val dstPts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+                val matrix = Matrix()
+                if (!matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)) {
+                    promise.reject("CROP_FAILED", "زوايا غير صالحة"); return@Thread
+                }
+                val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                canvas.drawColor(Color.WHITE)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(src, matrix, paint)
+                promise.resolve(saveBitmap(out, "crop"))
+            } catch (e: Exception) { promise.reject("CROP_FAILED", e.message, e) }
         }.start()
     }
 
