@@ -1,0 +1,1545 @@
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ActivityIndicator, Alert, Animated, Dimensions, FlatList, I18nManager, Image,
+  Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text,
+  TextInput, View,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Svg, {Circle, Path, Polyline, Rect} from 'react-native-svg';
+
+I18nManager.allowRTL(true);
+const Native = NativeModules.ScanNative;
+const {width: W} = Dimensions.get('window');
+
+type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean};
+type Screen = 'home' | 'folders' | 'settings' | 'doc' | 'edit' | 'about' | 'tools';
+type Filter = 'original' | 'magic' | 'document' | 'enhance' | 'photo' | 'vivid' | 'warm' | 'cool' | 'gray' | 'bw' | 'sepia' | 'invert';
+
+const FILTERS: {key: Filter; label: string; hint: string}[] = [
+  {key: 'original', label: 'أصلي', hint: 'بدون تعديل'},
+  {key: 'magic', label: 'ذكي', hint: 'إزالة ظل'},
+  {key: 'enhance', label: 'تحسين', hint: 'إضاءة وتباين'},
+  {key: 'gray', label: 'رمادي', hint: 'تدرج رمادي'},
+  {key: 'bw', label: 'أبيض وأسود', hint: 'نص حاد'},
+  {key: 'document', label: 'مستند', hint: 'خلفية بيضاء'},
+  {key: 'photo', label: 'صورة', hint: 'ألوان طبيعية'},
+  {key: 'vivid', label: 'زاهي', hint: 'تشبع قوي'},
+  {key: 'warm', label: 'دافئ', hint: 'حرارة لون'},
+  {key: 'cool', label: 'بارد', hint: 'حرارة لون'},
+  {key: 'sepia', label: 'سيبيا', hint: 'كلاسيكي'},
+  {key: 'invert', label: 'عكس', hint: 'نيجاتيف'},
+];
+const DEFAULT_FOLDERS = ['الكل', 'شخصي', 'شغل', 'فواتير', 'هوية وأوراق'];
+const light = {bg: '#F4F7F6', card: '#FFFFFF', text: '#12211D', sub: '#6B7B76', line: '#E3EBE8', primary: '#0B9B7E', primaryDark: '#07755F', soft: '#E2F4EF', danger: '#E5484D', header: '#0A3D34', chip: '#EAF2F0'};
+const dark = {bg: '#0D1513', card: '#16211E', text: '#EEF6F3', sub: '#93A69F', line: '#24332F', primary: '#17C39E', primaryDark: '#0B9B7E', soft: '#12332B', danger: '#FF6B6F', header: '#081F1B', chip: '#1B2A26'};
+type Theme = typeof light;
+
+function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; size?: number; color?: string; sw?: number}) {
+  const p: Record<string, React.ReactNode> = {
+    scan: (<><Path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" /><Path d="M4 12h16" /></>),
+    camera: (<><Path d="M4 8h3l2-3h6l2 3h3v11H4z" /><Circle cx="12" cy="13" r="3.4" /></>),
+    image: (<><Rect x="3" y="5" width="18" height="14" rx="2" /><Circle cx="8.5" cy="10" r="1.6" /><Path d="M21 16l-5-5-9 9" /></>),
+    folder: (<Path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
+    search: (<><Circle cx="11" cy="11" r="7" /><Path d="M21 21l-4.3-4.3" /></>),
+    grid: (<><Rect x="4" y="4" width="7" height="7" rx="1.5" /><Rect x="13" y="4" width="7" height="7" rx="1.5" /><Rect x="4" y="13" width="7" height="7" rx="1.5" /><Rect x="13" y="13" width="7" height="7" rx="1.5" /></>),
+    list: (<Path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" />),
+    sort: (<Path d="M7 4v13M4 14l3 3 3-3M17 20V7M14 10l3-3 3 3" />),
+    moon: (<Path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" />),
+    sun: (<><Circle cx="12" cy="12" r="4" /><Path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M19.5 4.5l-1.4 1.4M5.9 18.1l-1.4 1.4" /></>),
+    plus: (<Path d="M12 5v14M5 12h14" />),
+    file: (<><Path d="M7 3h7l5 5v13H7z" /><Path d="M14 3v5h5" /></>),
+    share: (<><Circle cx="6" cy="12" r="2.5" /><Circle cx="18" cy="6" r="2.5" /><Circle cx="18" cy="18" r="2.5" /><Path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6" /></>),
+    trash: (<Path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />),
+    edit: (<Path d="M4 20h4L20 8l-4-4L4 16zM13.5 6.5l4 4" />),
+    x: (<Path d="M6 6l12 12M18 6L6 18" />),
+    check: (<Path d="M4 12.5l5 5L20 6.5" />),
+    back: (<Path d="M9 5l7 7-7 7" />),
+    star: (<Path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z" />),
+    rotateL: (<><Path d="M4 10a8 8 0 1 1-1 6" /><Path d="M3 4v6h6" /></>),
+    rotateR: (<><Path d="M20 10a8 8 0 1 0 1 6" /><Path d="M21 4v6h-6" /></>),
+    text: (<Path d="M5 6V4h14v2M12 4v16M9 20h6" />),
+    download: (<Path d="M12 4v11M7 11l5 5 5-5M4 20h16" />),
+    wand: (<Path d="M6 21L18 9M15 4l.7 1.8L17.5 6.5l-1.8.7L15 9l-.7-1.8L12.5 6.5l1.8-.7zM19 11l.5 1.2 1.2.5-1.2.5L19 14.5l-.5-1.3-1.2-.5 1.2-.5z" />),
+    layers: (<Path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5" />),
+    settings: (<><Circle cx="12" cy="12" r="3.2" /><Path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" /></>),
+    home: (<Path d="M4 11l8-7 8 7M6 9.5V20h12V9.5" />),
+    id: (<><Rect x="3" y="5" width="18" height="14" rx="2" /><Circle cx="8" cy="11" r="2" /><Path d="M5.5 17c.6-1.7 4.4-1.7 5 0M14 9h4M14 13h4" /></>),
+    book: (<Path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14" />),
+    barcode: (<Path d="M4 5v14M8 5v14M11 5v14M15 5v14M18 5v14M21 5v14" />),
+    lock: (<><Rect x="5" y="10" width="14" height="10" rx="2" /><Path d="M8 10V7a4 4 0 0 1 8 0v3" /></>),
+    merge: (<Path d="M7 4v6a4 4 0 0 0 4 4h6M14 10l4 4-4 4M7 20v-4" />),
+    split: (<Path d="M12 3v18M5 7l-2 3 2 3M19 7l2 3-2 3" />),
+    signature: (<Path d="M3 19c4-8 6-12 8-12 1.5 0-1 7 1 7 1.4 0 2-4 4-4 1.2 0 1 3 5 3M3 21h18" />),
+    crop: (<Path d="M6 2v16h16M2 6h16v16" />),
+    flip: (<Path d="M12 3v18M8 7L4 12l4 5M16 7l4 5-4 5" />),
+    sliders: (<Path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1M16 5v4M10 10v4M18 15v4" />),
+    print: (<Path d="M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z" />),
+    archive: (<><Rect x="3" y="4" width="18" height="5" rx="1" /><Path d="M5 9v11h14V9M10 13h4" /></>),
+    info: (<><Circle cx="12" cy="12" r="9" /><Path d="M12 11v6M12 7.5h.01" /></>),
+    checkSquare: (<><Rect x="4" y="4" width="16" height="16" rx="3" /><Path d="M8 12.5l3 3 5-6" /></>),
+    copy: (<><Rect x="9" y="9" width="11" height="11" rx="2" /><Path d="M5 15V6a2 2 0 0 1 2-2h9" /></>),
+  };
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
+      {p[name] || p.file}
+    </Svg>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+function fmtDate(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} • ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function autoTitle(): string {
+  const d = new Date();
+  return `مسح ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function Slider({label, value, min, max, onChange, color, textColor, subColor}: any) {
+  const [width, setWidth] = useState(1);
+  const ratio = (value - min) / (max - min);
+  const responder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: e => {
+      const x = Math.max(0, Math.min(width, e.nativeEvent.locationX));
+      onChange(Math.round(min + (x / width) * (max - min)));
+    },
+    onPanResponderMove: e => {
+      const x = Math.max(0, Math.min(width, e.nativeEvent.locationX));
+      onChange(Math.round(min + (x / width) * (max - min)));
+    },
+  })).current;
+  return (
+    <View style={{marginBottom: 14}}>
+      <View style={{flexDirection: 'row', justifyContent: 'space-between', marginBottom: 7}}>
+        <Text style={{color: textColor, fontWeight: '800', fontSize: 13.5}}>{label}</Text>
+        <Text style={{color: subColor, fontWeight: '800', fontSize: 13}}>{value}</Text>
+      </View>
+      <View
+        {...responder.panHandlers}
+        onLayout={e => setWidth(Math.max(1, e.nativeEvent.layout.width))}
+        style={{height: 28, justifyContent: 'center'}}>
+        <View style={{height: 6, borderRadius: 3, backgroundColor: '#D9E5E1', overflow: 'hidden'}}>
+          <View style={{width: `${ratio * 100}%`, height: 6, backgroundColor: color}} />
+        </View>
+        <View style={{
+          position: 'absolute', left: `${ratio * 100}%`, marginLeft: -11,
+          width: 22, height: 22, borderRadius: 11, backgroundColor: color,
+          borderWidth: 3, borderColor: '#fff', elevation: 3,
+        }} />
+      </View>
+    </View>
+  );
+}
+
+function DrawingPad({strokes, setStrokes, color, bg}: any) {
+  const [size, setSize] = useState({width: 1, height: 1});
+  const current = useRef<number[][]>([]);
+  const responder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: e => {
+      const point = [
+        Math.max(0, Math.min(1, e.nativeEvent.locationX / size.width)),
+        Math.max(0, Math.min(1, e.nativeEvent.locationY / size.height)),
+      ];
+      current.current = [point];
+      setStrokes((prev: number[][][]) => [...prev, current.current]);
+    },
+    onPanResponderMove: e => {
+      const point = [
+        Math.max(0, Math.min(1, e.nativeEvent.locationX / size.width)),
+        Math.max(0, Math.min(1, e.nativeEvent.locationY / size.height)),
+      ];
+      current.current = [...current.current, point];
+      setStrokes((prev: number[][][]) => [...prev.slice(0, -1), current.current]);
+    },
+  })).current;
+  return (
+    <View
+      {...responder.panHandlers}
+      onLayout={e => setSize(e.nativeEvent.layout)}
+      style={{height: 260, borderRadius: 18, backgroundColor: bg, overflow: 'hidden', borderWidth: 1, borderColor: '#D9E5E1'}}>
+      <Svg width="100%" height="100%" viewBox={`0 0 ${size.width} ${size.height}`}>
+        {strokes.map((stroke: number[][], i: number) => (
+          <Polyline
+            key={i}
+            points={stroke.map(p => `${p[0] * size.width},${p[1] * size.height}`).join(' ')}
+            fill="none" stroke={color} strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" />
+        ))}
+      </Svg>
+    </View>
+  );
+}
+
+
+export default function App() {
+  const [darkMode, setDarkMode] = useState(false);
+  const t: Theme = darkMode ? dark : light;
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [folders, setFolders] = useState<string[]>(DEFAULT_FOLDERS);
+  const [screen, setScreen] = useState<Screen>('home');
+  const [query, setQuery] = useState('');
+  const [folder, setFolder] = useState('الكل');
+  const [sortNew, setSortNew] = useState(true);
+  const [grid, setGrid] = useState(true);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [pageIdx, setPageIdx] = useState(0);
+  const [busy, setBusy] = useState('');
+  const [toast, setToast] = useState('');
+  const [sheetDoc, setSheetDoc] = useState<Doc | null>(null);
+  const [renameDoc, setRenameDoc] = useState<Doc | null>(null);
+  const [renameText, setRenameText] = useState('');
+  const [newFolder, setNewFolder] = useState('');
+  const [ocrText, setOcrText] = useState<string | null>(null);
+  const [autoEnhance, setAutoEnhance] = useState(true);
+  const [autoEnhanceScanned, setAutoEnhanceScanned] = useState(true);
+  const [defaultPageSize, setDefaultPageSize] = useState('A4');
+  const [pdfQuality, setPdfQuality] = useState('high');
+  const [defaultWatermark, setDefaultWatermark] = useState('');
+  const [pinHash, setPinHash] = useState('');
+  const [locked, setLocked] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [exportDoc, setExportDoc] = useState<Doc | null>(null);
+  const [exportFormat, setExportFormat] = useState('pdf');
+  const [exportPageSize, setExportPageSize] = useState('A4');
+  const [exportQuality, setExportQuality] = useState('high');
+  const [exportOrientation, setExportOrientation] = useState('auto');
+  const [docxImages, setDocxImages] = useState(true);
+  const [barcodeResult, setBarcodeResult] = useState<any | null>(null);
+  const [adjust, setAdjust] = useState({brightness: 0, contrast: 0, saturation: 0, sharpness: 25, temperature: 0});
+  const [showAdjust, setShowAdjust] = useState(false);
+  const [cropInsets, setCropInsets] = useState({left: 0, top: 0, right: 0, bottom: 0});
+  const [showCrop, setShowCrop] = useState(false);
+  const [drawMode, setDrawMode] = useState<'signature' | 'drawing' | null>(null);
+  const [strokes, setStrokes] = useState<number[][][]>([]);
+  const [watermarkText, setWatermarkText] = useState('');
+  const [showWatermark, setShowWatermark] = useState(false);
+  const [noteText, setNoteText] = useState('');
+  const fade = useRef(new Animated.Value(0)).current;
+  const fabScale = useRef(new Animated.Value(1)).current;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 2600);
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem('advancedcamscan.state.v2') || await AsyncStorage.getItem('scanmaster.state.v1');
+        if (raw) {
+          const s = JSON.parse(raw);
+          setDocs(s.docs || []);
+          setFolders(s.folders?.length ? s.folders : DEFAULT_FOLDERS);
+          setDarkMode(!!s.darkMode);
+          setAutoEnhance(s.autoEnhance !== false);
+          setAutoEnhanceScanned(s.autoEnhanceScanned !== false);
+          setDefaultPageSize(s.defaultPageSize || 'A4');
+          setPdfQuality(s.pdfQuality || 'high');
+          setDefaultWatermark(s.defaultWatermark || '');
+          setPinHash(s.pinHash || '');
+          setLocked(!!s.pinHash);
+        }
+      } catch (e) {}
+    })();
+  }, []);
+
+  useEffect(() => {
+    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, darkMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash})).catch(() => {});
+  }, [docs, folders, darkMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
+
+  useEffect(() => {
+    fade.setValue(0);
+    Animated.timing(fade, {toValue: 1, duration: 260, useNativeDriver: true}).start();
+  }, [screen, fade]);
+
+  const current = docs.find(d => d.id === currentId) || null;
+  const visible = useMemo(() => {
+    const list = docs.filter(d =>
+      (folder === 'الكل' || d.folder === folder) &&
+      (query.trim() === '' || d.title.includes(query.trim())));
+    return [...list].sort((a, b) => sortNew ? b.updatedAt - a.updatedAt : a.title.localeCompare(b.title, 'ar'));
+  }, [docs, folder, query, sortNew]);
+  const totalPages = docs.reduce((n, d) => n + d.pages.length, 0);
+
+  const enhanceAll = useCallback(async (paths: string[]) => {
+    const out: string[] = [];
+    for (const p of paths) {
+      try { out.push(await Native.autoEnhance(p, 1)); } catch (e) { try { out.push(await Native.applyFilter(p, 'magic')); } catch (_) { out.push(p); } }
+    }
+    return out;
+  }, []);
+
+  const createDocFromPaths = useCallback(async (paths: string[], imported: boolean) => {
+    if (!paths.length) return;
+    setBusy('جارٍ تجهيز المستند…');
+    try {
+      const finalPaths = (imported ? autoEnhance : autoEnhanceScanned) ? await enhanceAll(paths) : paths;
+      const id = `doc_${Date.now()}`;
+      const stored: string[] = await Native.storePages(id, finalPaths);
+      const doc: Doc = {
+        id, title: autoTitle(), folder: folder === 'الكل' ? 'شخصي' : folder,
+        createdAt: Date.now(), updatedAt: Date.now(), pages: stored, favorite: false,
+      };
+      setDocs(prev => [doc, ...prev]);
+      setCurrentId(id); setPageIdx(0); setScreen('doc');
+      showToast(`تم إنشاء مستند من ${stored.length} صفحة`);
+    } catch (e: any) {
+      Alert.alert('تعذر إنشاء المستند', String(e?.message || e));
+    } finally { setBusy(''); }
+  }, [autoEnhance, autoEnhanceScanned, enhanceAll, folder, showToast]);
+
+  const appendPaths = useCallback(async (doc: Doc, paths: string[], imported: boolean) => {
+    setBusy(imported ? 'جارٍ تحسين الصور وإضافتها…' : 'جارٍ إضافة الصفحات…');
+    try {
+      const finalPaths = (imported ? autoEnhance : autoEnhanceScanned) ? await enhanceAll(paths) : paths;
+      const stored: string[] = await Native.storePages(doc.id, finalPaths);
+      setDocs(prev => prev.map(d => d.id === doc.id
+        ? {...d, pages: [...d.pages, ...stored], updatedAt: Date.now()} : d));
+      showToast(`أُضيفت ${stored.length} صفحة`);
+    } catch (e: any) {
+      Alert.alert('تعذر الإضافة', String(e?.message || e));
+    } finally { setBusy(''); }
+  }, [autoEnhance, autoEnhanceScanned, enhanceAll, showToast]);
+
+  const doImport = useCallback(async (appendTo?: Doc) => {
+    try {
+      const paths: string[] = await Native.pickImages();
+      if (!paths?.length) return;
+      if (appendTo) { await appendPaths(appendTo, paths, true); }
+      else { await createDocFromPaths(paths, true); }
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر الاستيراد', String(e?.message || e)); }
+  }, [appendPaths, createDocFromPaths]);
+
+  const doScan = useCallback(async (appendTo?: Doc) => {
+    Animated.sequence([
+      Animated.timing(fabScale, {toValue: 0.9, duration: 90, useNativeDriver: true}),
+      Animated.spring(fabScale, {toValue: 1, useNativeDriver: true}),
+    ]).start();
+    try {
+      const paths: string[] = await Native.scanDocument();
+      if (!paths?.length) return;
+      if (appendTo) { await appendPaths(appendTo, paths, false); }
+      else { await createDocFromPaths(paths, false); }
+    } catch (e: any) {
+      setBusy('');
+      Alert.alert('الماسح الذكي غير متاح',
+        'تعذر تشغيل ماسح ML Kit على هذا الجهاز (يحتاج خدمات Google Play محدثة). يمكنك استيراد صور من المعرض وسيتم تحسينها تلقائيًا.',
+        [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
+    }
+  }, [appendPaths, createDocFromPaths, doImport, fabScale]);
+
+  const exportPdf = useCallback(async (doc: Doc) => {
+    setBusy('جارٍ إنشاء PDF…');
+    try {
+      const pdf: string = await Native.makePdfOptions(doc.pages, doc.title, defaultPageSize, pdfQuality, 'auto', 8, defaultWatermark);
+      setBusy('');
+      await Native.shareFile(pdf, 'application/pdf');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء PDF', String(e?.message || e)); }
+  }, []);
+
+
+  const processModePaths = useCallback(async (paths: string[], mode: string) => {
+    if (mode === 'id' && paths.length > 1) {
+      const combined: string = await Native.combineImages(paths.slice(0, 2), 'vertical');
+      return [combined];
+    }
+    if (mode === 'book') {
+      const out: string[] = [];
+      for (const path of paths) {
+        const parts: string[] = await Native.splitImage(path, 'vertical');
+        // Arabic book spread: right page first.
+        out.push(parts[1], parts[0]);
+      }
+      return out;
+    }
+    return paths;
+  }, []);
+
+  const doScanMode = useCallback(async (mode: string, appendTo?: Doc) => {
+    try {
+      const limit = mode === 'id' ? 2 : 100;
+      const raw: string[] = Native.scanDocumentWithOptions
+        ? await Native.scanDocumentWithOptions(mode, limit)
+        : await Native.scanDocument();
+      if (!raw?.length) return;
+      const paths = await processModePaths(raw, mode);
+      if (appendTo) { await appendPaths(appendTo, paths, false); }
+      else { await createDocFromPaths(paths, false); }
+    } catch (e: any) {
+      setBusy('');
+      Alert.alert('الماسح الذكي غير متاح',
+        'تعذر تشغيل ماسح ML Kit (يحتاج خدمات Google Play محدثة). يمكنك الاستيراد من المعرض وسيتم التحسين تلقائيًا.',
+        [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
+    }
+  }, [appendPaths, createDocFromPaths, doImport, processModePaths]);
+
+  const doImportMode = useCallback(async (mode: string) => {
+    try {
+      const raw: string[] = await Native.pickImages();
+      if (!raw?.length) return;
+      const paths = await processModePaths(raw, mode);
+      await createDocFromPaths(paths, true);
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر الاستيراد', String(e?.message || e)); }
+  }, [createDocFromPaths, processModePaths]);
+
+  const doImportPdf = useCallback(async () => {
+    try {
+      const paths: string[] = await Native.pickPdf();
+      if (paths?.length) await createDocFromPaths(paths, false);
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر استيراد PDF', String(e?.message || e)); }
+  }, [createDocFromPaths]);
+
+  const doBarcode = useCallback(async () => {
+    try {
+      const result = await Native.scanBarcode();
+      if (result?.rawValue) setBarcodeResult(result);
+    } catch (e: any) {
+      Alert.alert('تعذر مسح الرمز', String(e?.message || e));
+    }
+  }, []);
+
+  const duplicateDoc = useCallback(async (doc: Doc) => {
+    setBusy('جارٍ نسخ المستند…');
+    try {
+      const id = `doc_${Date.now()}`;
+      const stored: string[] = await Native.storePages(id, doc.pages);
+      const copy: Doc = {...doc, id, title: `${doc.title} - نسخة`, pages: stored,
+        createdAt: Date.now(), updatedAt: Date.now()};
+      setDocs(prev => [copy, ...prev]);
+      showToast('تم نسخ المستند');
+    } catch (e: any) { Alert.alert('تعذر النسخ', String(e?.message || e)); }
+    finally { setBusy(''); }
+  }, [showToast]);
+
+  const mergeSelected = useCallback(async () => {
+    const chosen = docs.filter(d => selectedIds.includes(d.id));
+    if (chosen.length < 2) { showToast('اختر مستندين على الأقل للدمج'); return; }
+    setBusy('جارٍ دمج المستندات…');
+    try {
+      const id = `doc_${Date.now()}`;
+      const allPages = chosen.flatMap(d => d.pages);
+      const stored: string[] = await Native.storePages(id, allPages);
+      const merged: Doc = {
+        id, title: `مستند مدمج ${new Date().toLocaleDateString('ar-EG')}`,
+        folder: chosen[0].folder, createdAt: Date.now(), updatedAt: Date.now(),
+        pages: stored, favorite: chosen.some(d => d.favorite),
+      };
+      setDocs(prev => [merged, ...prev]);
+      setSelectedIds([]);
+      setCurrentId(id); setPageIdx(0); setScreen('doc');
+      showToast(`تم دمج ${chosen.length} مستندات في ${stored.length} صفحة`);
+    } catch (e: any) { Alert.alert('تعذر الدمج', String(e?.message || e)); }
+    finally { setBusy(''); }
+  }, [docs, selectedIds, showToast]);
+
+  const splitDocAt = useCallback(async (doc: Doc, index: number) => {
+    if (index <= 0 || index >= doc.pages.length) { showToast('اختر صفحة وسطية للتقسيم'); return; }
+    setBusy('جارٍ تقسيم المستند…');
+    try {
+      const id = `doc_${Date.now()}`;
+      const stored: string[] = await Native.storePages(id, doc.pages.slice(index));
+      const second: Doc = {...doc, id, title: `${doc.title} - جزء 2`, pages: stored,
+        createdAt: Date.now(), updatedAt: Date.now()};
+      setDocs(prev => [second, ...prev.map(d => d.id === doc.id
+        ? {...d, pages: d.pages.slice(0, index), updatedAt: Date.now()} : d)]);
+      setScreen('home');
+      showToast('تم تقسيم المستند إلى جزأين');
+    } catch (e: any) { Alert.alert('تعذر التقسيم', String(e?.message || e)); }
+    finally { setBusy(''); }
+  }, [showToast]);
+
+  const movePage = useCallback((doc: Doc, index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= doc.pages.length) return;
+    const pages = [...doc.pages];
+    const [item] = pages.splice(index, 1);
+    pages.splice(target, 0, item);
+    updateDoc(doc.id, {pages});
+    setPageIdx(target);
+  }, [updateDoc]);
+
+  const getOcrBundle = useCallback(async (doc: Doc) => {
+    setBusy('جارٍ استخراج نص كل الصفحات…');
+    try {
+      const texts: string[] = await Native.ocrAll(doc.pages);
+      return texts.map((text, i) => `---\n${text || ''}`).join('\n');
+    } finally { setBusy(''); }
+  }, []);
+
+  const performExport = useCallback(async (action: 'share' | 'save' | 'print') => {
+    const doc = exportDoc;
+    if (!doc) return;
+    setBusy('جارٍ تجهيز ملف التصدير…');
+    try {
+      let file = '';
+      let mime = 'application/octet-stream';
+      let fileName = doc.title;
+      const qualityNum = exportQuality === 'small' ? 68 : exportQuality === 'medium' ? 82 : 94;
+      if (exportFormat === 'pdf') {
+        file = await Native.makePdfOptions(
+          doc.pages, doc.title, exportPageSize, exportQuality,
+          exportOrientation, 8, defaultWatermark);
+        mime = 'application/pdf'; fileName = `${doc.title}.pdf`;
+      } else if (['jpg', 'png', 'webp'].includes(exportFormat)) {
+        const files: string[] = await Native.exportImages(doc.pages, exportFormat, qualityNum, doc.title);
+        mime = exportFormat === 'jpg' ? 'image/jpeg' : `image/${exportFormat}`;
+        if (action === 'share') {
+          setBusy(''); setExportDoc(null);
+          await Native.shareFiles(files, mime);
+          return;
+        }
+        if (files.length === 1) {
+          file = files[0]; fileName = `${doc.title}.${exportFormat}`;
+        } else {
+          const names = files.map((_, i) => `${doc.title}_${i + 1}.${exportFormat}`);
+          file = await Native.createZip(files, names, doc.title);
+          mime = 'application/zip'; fileName = `${doc.title}.zip`;
+        }
+      } else if (exportFormat === 'txt' || exportFormat === 'docx') {
+        const text = await getOcrBundle(doc);
+        file = await Native.createTextExport(
+          doc.title, doc.title, text, exportFormat, doc.pages,
+          exportFormat === 'docx' && docxImages);
+        mime = exportFormat === 'docx'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'text/plain';
+        fileName = `${doc.title}.${exportFormat}`;
+      } else if (exportFormat === 'zip') {
+        const images: string[] = await Native.exportImages(doc.pages, 'jpg', qualityNum, doc.title);
+        const pdf: string = await Native.makePdfOptions(
+          doc.pages, doc.title, exportPageSize, exportQuality, exportOrientation, 8, defaultWatermark);
+        const text = await getOcrBundle(doc);
+        const txt: string = await Native.createTextExport(doc.title, doc.title, text, 'txt', [], false);
+        const docx: string = await Native.createTextExport(
+          doc.title, doc.title, text, 'docx', doc.pages, docxImages);
+        const files = [pdf, txt, docx, ...images];
+        const names = [
+          `${doc.title}.pdf`, `${doc.title}.txt`, `${doc.title}.docx`,
+          ...images.map((_, i) => `pages/${doc.title}_${i + 1}.jpg`),
+        ];
+        file = await Native.createZip(files, names, doc.title);
+        mime = 'application/zip'; fileName = `${doc.title}.zip`;
+      }
+      setBusy('');
+      setExportDoc(null);
+      if (action === 'print') {
+        if (exportFormat !== 'pdf') { Alert.alert('الطباعة', 'اختر PDF للطباعة المباشرة.'); return; }
+        await Native.printPdf(file, fileName);
+      } else if (action === 'save') {
+        await Native.saveToDownloads(file, mime, fileName);
+        showToast('حُفظ في التنزيلات / AdvancedCamScan');
+      } else {
+        await Native.shareFile(file, mime);
+      }
+    } catch (e: any) {
+      setBusy('');
+      Alert.alert('تعذر التصدير', String(e?.message || e));
+    }
+  }, [defaultWatermark, docxImages, exportDoc, exportFormat, exportOrientation,
+      exportPageSize, exportQuality, getOcrBundle, showToast]);
+
+
+  const deleteDoc = useCallback((doc: Doc) => {
+    Alert.alert('حذف المستند', `سيتم حذف «${doc.title}» نهائيًا.`, [
+      {text: 'إلغاء', style: 'cancel'},
+      {text: 'حذف', style: 'destructive', onPress: async () => {
+        await Native.deleteDoc(doc.id).catch(() => {});
+        setDocs(prev => prev.filter(d => d.id !== doc.id));
+        setSheetDoc(null); setScreen('home'); showToast('تم حذف المستند');
+      }},
+    ]);
+  }, [showToast]);
+
+  const updateDoc = useCallback((id: string, patch: Partial<Doc>) => {
+    setDocs(prev => prev.map(d => d.id === id ? {...d, ...patch, updatedAt: Date.now()} : d));
+  }, []);
+
+  /* ---------- shared bits ---------- */
+  const s = styles(t);
+  const Chip = ({label, active, onPress}: any) => (
+    <Pressable onPress={onPress} style={[s.chip, active && {backgroundColor: t.primary, borderColor: t.primary}]}>
+      <Text style={[s.chipText, active && {color: '#fff'}]}>{label}</Text>
+    </Pressable>
+  );
+  const ToolBtn = ({icon, label, onPress, danger}: any) => (
+    <Pressable onPress={onPress} style={({pressed}) => [s.toolBtn, pressed && {opacity: 0.65}]}>
+      <View style={[s.toolIcon, {backgroundColor: danger ? '#FDECEC' : t.soft}]}>
+        <Icon name={icon} size={21} color={danger ? t.danger : t.primaryDark} />
+      </View>
+      <Text style={[s.toolLabel, danger && {color: t.danger}]}>{label}</Text>
+    </Pressable>
+  );
+
+  const renderHome = () => (
+    <View style={{flex: 1}}>
+      <View style={s.header}>
+        <View style={s.headerRow}>
+          <View style={{flex: 1}}>
+            <Text style={s.headerTitle}>Advanced Cam Scan</Text>
+            <Text style={s.headerSub}>ACS • قص ذكي تلقائي • PDF وWord • تحسين احترافي</Text>
+          </View>
+          <Pressable style={s.headerIconBtn} onPress={() => setDarkMode(v => !v)}>
+            <Icon name={darkMode ? 'sun' : 'moon'} size={21} color="#fff" />
+          </Pressable>
+        </View>
+        <View style={s.searchBox}>
+          <Icon name="search" size={19} color={t.sub} />
+          <TextInput
+            value={query} onChangeText={setQuery}
+            placeholder="ابحث في مستنداتك…" placeholderTextColor={t.sub}
+            style={s.searchInput} returnKeyType="search" />
+          {query ? (
+            <Pressable onPress={() => setQuery('')}><Icon name="x" size={17} color={t.sub} /></Pressable>
+          ) : null}
+        </View>
+        <View style={s.statsRow}>
+          <View style={s.stat}><Text style={s.statNum}>{docs.length}</Text><Text style={s.statLbl}>مستند</Text></View>
+          <View style={s.statDivider} />
+          <View style={s.stat}><Text style={s.statNum}>{totalPages}</Text><Text style={s.statLbl}>صفحة</Text></View>
+          <View style={s.statDivider} />
+          <View style={s.stat}><Text style={s.statNum}>{folders.length - 1}</Text><Text style={s.statLbl}>مجلد</Text></View>
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 9, paddingTop: 14}}>
+          {[
+            ['scan', 'مستند', () => doScanMode('document')],
+            ['id', 'بطاقة هوية', () => doScanMode('id')],
+            ['book', 'كتاب', () => doScanMode('book')],
+            ['barcode', 'QR وباركود', () => doBarcode()],
+            ['image', 'استيراد صور', () => doImport()],
+            ['file', 'استيراد PDF', () => doImportPdf()],
+          ].map(([icon, label, action]: any) => (
+            <Pressable key={label} onPress={action} style={{
+              flexDirection: 'row', alignItems: 'center', gap: 7,
+              backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 999,
+              paddingHorizontal: 14, paddingVertical: 10,
+            }}>
+              <Icon name={icon} size={18} color="#fff" />
+              <Text style={{color: '#fff', fontWeight: '800', fontSize: 13}}>{label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsBar} contentContainerStyle={s.chipsContent}>
+        {folders.map(f => (
+          <Chip key={f} label={f} active={folder === f} onPress={() => setFolder(f)} />
+        ))}
+      </ScrollView>
+
+      <View style={s.toolbar}>
+        <Text style={s.toolbarTitle}>{folder === 'الكل' ? 'كل المستندات' : folder} ({visible.length})</Text>
+        <View style={{flexDirection: 'row', gap: 8}}>
+          {selectedIds.length > 1 ? (
+            <Pressable style={[s.iconBtn, {width: 'auto', paddingHorizontal: 12, backgroundColor: t.primary}]} onPress={mergeSelected}>
+              <Text style={{color: '#fff', fontWeight: '900', fontSize: 12.5}}>دمج ({selectedIds.length})</Text>
+            </Pressable>
+          ) : null}
+          <Pressable style={s.iconBtn} onPress={() => { setSortNew(v => !v); showToast(sortNew ? 'الفرز: بالاسم' : 'الفرز: الأحدث'); }}>
+            <Icon name="sort" size={19} color={t.text} />
+          </Pressable>
+          <Pressable style={s.iconBtn} onPress={() => setGrid(v => !v)}>
+            <Icon name={grid ? 'list' : 'grid'} size={19} color={t.text} />
+          </Pressable>
+        </View>
+      </View>
+
+      {visible.length === 0 ? (
+        <View style={s.empty}>
+          <Svg width={150} height={150} viewBox="0 0 150 150">
+            <Rect x="38" y="22" width="74" height="104" rx="10" fill={t.soft} />
+            <Rect x="50" y="42" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.55} />
+            <Rect x="50" y="58" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.35} />
+            <Rect x="50" y="74" width="34" height="7" rx="3.5" fill={t.primary} opacity={0.35} />
+            <Path d="M28 44V34a6 6 0 0 1 6-6h10M106 28h10a6 6 0 0 1 6 6v10M122 104v10a6 6 0 0 1-6 6h-10M44 120H34a6 6 0 0 1-6-6v-10" stroke={t.primary} strokeWidth={5} fill="none" strokeLinecap="round" />
+            <Path d="M24 74h102" stroke={t.primary} strokeWidth={3} strokeLinecap="round" opacity={0.7} />
+          </Svg>
+          <Text style={s.emptyTitle}>لا توجد مستندات بعد</Text>
+          <Text style={s.emptySub}>اضغط زر المسح، وسيتعرف التطبيق على حواف المستند ويقصه ويحسّنه تلقائيًا.</Text>
+          <Pressable style={s.primaryBtn} onPress={() => doScanMode('document')}>
+            <Icon name="scan" size={20} color="#fff" />
+            <Text style={s.primaryBtnText}>امسح أول مستند</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <FlatList
+          key={grid ? 'grid' : 'list'}
+          data={visible}
+          numColumns={grid ? 2 : 1}
+          keyExtractor={d => d.id}
+          contentContainerStyle={{padding: 14, paddingBottom: 130}}
+          columnWrapperStyle={grid ? {gap: 12} : undefined}
+          renderItem={({item: doc}) => grid ? (
+            <Pressable
+              style={({pressed}) => [s.docCard, selectedIds.includes(doc.id) && {borderColor: t.primary, borderWidth: 2.5}, pressed && {transform: [{scale: 0.98}]}]}
+              onPress={() => { setCurrentId(doc.id); setPageIdx(0); setScreen('doc'); }}
+              onLongPress={() => setSelectedIds(prev => prev.includes(doc.id) ? prev.filter(id => id !== doc.id) : [...prev, doc.id])}>
+              <Image source={{uri: 'file://' + doc.pages[0]}} style={s.docThumb} resizeMode="cover" />
+              <View style={s.pageBadge}><Text style={s.pageBadgeText}>{doc.pages.length} صفحة</Text></View>
+              {doc.favorite ? (
+                <View style={s.favBadge}><Icon name="star" size={13} color="#FFB020" sw={2.4} /></View>
+              ) : null}
+              <Text style={s.docTitle} numberOfLines={1}>{doc.title}</Text>
+              <Text style={s.docMeta}>{fmtDate(doc.updatedAt)} • {doc.folder}</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              style={({pressed}) => [s.docRow, selectedIds.includes(doc.id) && {borderColor: t.primary, borderWidth: 2.5}, pressed && {opacity: 0.75}]}
+              onPress={() => { setCurrentId(doc.id); setPageIdx(0); setScreen('doc'); }}
+              onLongPress={() => setSelectedIds(prev => prev.includes(doc.id) ? prev.filter(id => id !== doc.id) : [...prev, doc.id])}>
+              <Image source={{uri: 'file://' + doc.pages[0]}} style={s.docRowThumb} resizeMode="cover" />
+              <View style={{flex: 1}}>
+                <Text style={s.docTitle} numberOfLines={1}>{doc.title}</Text>
+                <Text style={s.docMeta}>{fmtDate(doc.updatedAt)} • {doc.pages.length} صفحة • {doc.folder}</Text>
+              </View>
+              <Icon name="back" size={18} color={t.sub} />
+            </Pressable>
+          )}
+        />
+      )}
+    </View>
+  );
+
+  const renderFolders = () => (
+    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
+      <Text style={s.screenTitle}>المجلدات</Text>
+      <Text style={s.screenSub}>نظّم مستنداتك حسب النوع</Text>
+      {folders.map(f => {
+        const count = f === 'الكل' ? docs.length : docs.filter(d => d.folder === f).length;
+        return (
+          <Pressable key={f} style={s.folderRow} onPress={() => { setFolder(f); setScreen('home'); }}>
+            <View style={[s.toolIcon, {backgroundColor: t.soft}]}>
+              <Icon name="folder" size={22} color={t.primaryDark} />
+            </View>
+            <View style={{flex: 1}}>
+              <Text style={s.folderName}>{f}</Text>
+              <Text style={s.docMeta}>{count} مستند</Text>
+            </View>
+            <Icon name="back" size={18} color={t.sub} />
+          </Pressable>
+        );
+      })}
+      <View style={s.addFolderBox}>
+        <TextInput
+          value={newFolder} onChangeText={setNewFolder}
+          placeholder="اسم مجلد جديد…" placeholderTextColor={t.sub} style={s.addFolderInput} />
+        <Pressable
+          style={s.primaryBtnSmall}
+          onPress={() => {
+            const name = newFolder.trim();
+            if (!name) return;
+            if (folders.includes(name)) { showToast('المجلد موجود بالفعل'); return; }
+            setFolders(prev => [...prev, name]); setNewFolder(''); showToast('تم إنشاء المجلد');
+          }}>
+          <Icon name="plus" size={18} color="#fff" />
+          <Text style={s.primaryBtnText}>إضافة</Text>
+        </Pressable>
+      </View>
+    </ScrollView>
+  );
+
+  const SettingRow = ({icon, title, sub, value, onToggle}: any) => (
+    <Pressable style={s.settingRow} onPress={onToggle}>
+      <View style={[s.toolIcon, {backgroundColor: t.soft}]}><Icon name={icon} size={21} color={t.primaryDark} /></View>
+      <View style={{flex: 1}}>
+        <Text style={s.folderName}>{title}</Text>
+        <Text style={s.docMeta}>{sub}</Text>
+      </View>
+      <View style={[s.switchTrack, value && {backgroundColor: t.primary}]}>
+        <View style={[s.switchThumb, value && {transform: [{translateX: -20}]}]} />
+      </View>
+    </Pressable>
+  );
+
+  const renderSettings = () => (
+    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
+      <Text style={s.screenTitle}>الإعدادات</Text>
+      <Text style={s.screenSub}>Advanced Cam Scan — نسخة محلية بدون حساب</Text>
+      <SettingRow icon="moon" title="الوضع الليلي" sub="واجهة داكنة مريحة للعين" value={darkMode} onToggle={() => setDarkMode(v => !v)} />
+      <SettingRow icon="wand" title="تحسين تلقائي ذكي" sub="إزالة الظل وتحسين الإضاءة للصور المستوردة" value={autoEnhance} onToggle={() => setAutoEnhance(v => !v)} />
+      <SettingRow icon="scan" title="تحسين المسح تلقائيًا" sub="تبييض خلفية وإزالة ظل وحدة بعد القص الذكي" value={autoEnhanceScanned} onToggle={() => setAutoEnhanceScanned(v => !v)} />
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>إعدادات التصدير الافتراضية</Text>
+        <Text style={s.infoText}>مقاس الصفحة</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
+          {['A4', 'A5', 'A3', 'LETTER', 'LEGAL'].map(size => (
+            <Chip key={size} label={size} active={defaultPageSize === size} onPress={() => setDefaultPageSize(size)} />
+          ))}
+        </View>
+        <Text style={[s.infoText, {marginTop: 14}]}>جودة PDF والصور</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
+          {[['high', 'عالية'], ['medium', 'متوسطة'], ['small', 'مضغوطة']].map(([key, label]) => (
+            <Chip key={key} label={label} active={pdfQuality === key} onPress={() => setPdfQuality(key)} />
+          ))}
+        </View>
+        <Text style={[s.infoText, {marginTop: 14}]}>علامة مائية افتراضية في PDF</Text>
+        <TextInput value={defaultWatermark} onChangeText={setDefaultWatermark}
+          placeholder="مثال: نسخة إبراهيم" placeholderTextColor={t.sub} style={s.modalInput} />
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>قفل التطبيق برقم سري</Text>
+        <Text style={s.infoText}>قفل بسيط داخل التطبيق. اكتب 4 أرقام أو أكثر ثم فعّل، أو اتركه فارغًا واضغط إلغاء القفل.</Text>
+        <TextInput value={pinInput} onChangeText={setPinInput} keyboardType="number-pad"
+          secureTextEntry placeholder="الرقم السري" placeholderTextColor={t.sub} style={s.modalInput} />
+        <View style={{flexDirection: 'row', gap: 10, marginTop: 12}}>
+          <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+            if (pinInput.length < 4) { showToast('اكتب 4 أرقام على الأقل'); return; }
+            setPinHash(await Native.hashText(pinInput)); setPinInput(''); showToast('تم تفعيل قفل التطبيق');
+          }}>
+            <Icon name="lock" size={18} color="#fff" /><Text style={s.primaryBtnText}>تفعيل القفل</Text>
+          </Pressable>
+          <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => { setPinHash(''); setPinInput(''); showToast('تم إلغاء القفل'); }}>
+            <Text style={{color: t.text, fontWeight: '800'}}>إلغاء القفل</Text>
+          </Pressable>
+        </View>
+      </View>
+      <Pressable style={s.settingRow} onPress={() => setScreen('about')}>
+        <View style={[s.toolIcon, {backgroundColor: t.soft}]}><Icon name="info" size={21} color={t.primaryDark} /></View>
+        <View style={{flex: 1}}>
+          <Text style={s.folderName}>حول التطبيق</Text>
+          <Text style={s.docMeta}>Advanced Cam Scan • إبراهيم / Ibrahim</Text>
+        </View>
+        <Icon name="back" size={18} color={t.sub} />
+      </Pressable>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>عن المسح الذكي</Text>
+        <Text style={s.infoText}>
+          زر المسح يستخدم ML Kit من Google: كشف تلقائي لحواف المستند، قص وتصحيح منظور،
+          تحسين إضاءة، ومسح متتابع لصفحات متعددة. استخراج النص OCR يدعم الإنجليزية واللغات
+          اللاتينية على الجهاز؛ العربية غير مدعومة في OCR المحلي حاليًا.
+        </Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>الخصوصية</Text>
+        <Text style={s.infoText}>كل مستنداتك محفوظة على جهازك فقط. لا حساب ولا رفع سحابي.</Text>
+      </View>
+    </ScrollView>
+  );
+
+  const renderAbout = () => (
+    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 18, paddingBottom: 130}}>
+      <View style={{alignItems: 'center', paddingVertical: 24}}>
+        <View style={{
+          width: 104, height: 104, borderRadius: 30, backgroundColor: t.header,
+          alignItems: 'center', justifyContent: 'center', elevation: 6,
+        }}>
+          <Icon name="scan" size={54} color="#fff" sw={2.2} />
+          <Text style={{color: '#fff', fontSize: 19, fontWeight: '900', marginTop: 2}}>ACS</Text>
+        </View>
+        <Text style={[s.screenTitle, {textAlign: 'center', marginTop: 18}]}>Advanced Cam Scan</Text>
+        <Text style={[s.screenSub, {textAlign: 'center'}]}>ماسح مستندات ذكي واحترافي</Text>
+        <Text style={{color: t.primaryDark, fontWeight: '900', fontSize: 15}}>الإصدار 2.0</Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>المطور</Text>
+        <Text style={[s.infoText, {fontSize: 18, color: t.text, fontWeight: '900'}]}>إبراهيم</Text>
+        <Text style={s.infoText}>Ibrahim</Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>عن التطبيق</Text>
+        <Text style={s.infoText}>
+          Advanced Cam Scan يمسح المستندات وبطاقات الهوية والكتب، ويكتشف الحواف ويقص ويصحح
+          المنظور تلقائيًا، مع تحسين صور احترافي وتصدير PDF وWord وTXT وJPG وPNG وWEBP وZIP.
+          كل الملفات محفوظة محليًا على جهازك دون حساب أو رفع سحابي.
+        </Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>ملاحظات تقنية</Text>
+        <Text style={s.infoText}>
+          المسح الذكي ومسح QR يعتمدان على ML Kit وخدمات Google Play. استخراج النص المحلي يدعم
+          الإنجليزية واللغات اللاتينية؛ العربية غير مدعومة في OCR المحلي حاليًا.
+        </Text>
+      </View>
+    </ScrollView>
+  );
+
+  const renderTools = () => (
+    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
+      <Text style={s.screenTitle}>أدوات ذكية</Text>
+      <Text style={s.screenSub}>اختر نوع المسح أو الاستيراد</Text>
+      {[
+        ['scan', 'مسح مستند ذكي', 'كشف حواف وقص منظور وتحسين تلقائي', () => doScanMode('document')],
+        ['id', 'بطاقة هوية', 'وجهان في صفحة واحدة مرتبة', () => doScanMode('id')],
+        ['book', 'مسح كتاب', 'تقسيم الصفحتين المتقابلتين تلقائيًا', () => doScanMode('book')],
+        ['barcode', 'QR وباركود', 'قراءة فورية مع نسخ ومشاركة', () => doBarcode()],
+        ['image', 'استيراد صور', 'تحسين ذكي للصور من المعرض', () => doImport()],
+        ['file', 'استيراد PDF', 'تحويل صفحات PDF إلى مستند قابل للتحرير', () => doImportPdf()],
+      ].map(([icon, title, sub, action]: any) => (
+        <Pressable key={title} style={s.folderRow} onPress={action}>
+          <View style={[s.toolIcon, {backgroundColor: t.soft}]}>
+            <Icon name={icon} size={22} color={t.primaryDark} />
+          </View>
+          <View style={{flex: 1}}>
+            <Text style={s.folderName}>{title}</Text>
+            <Text style={s.docMeta}>{sub}</Text>
+          </View>
+          <Icon name="back" size={18} color={t.sub} />
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+
+
+  const smartRename = async (doc: Doc) => {
+    setBusy('جارٍ قراءة أول صفحة…');
+    try {
+      const text: string = await Native.ocr(doc.pages[0]);
+      const line = text.split('\n').map(x => x.trim()).filter(x => x.length >= 3)[0];
+      setBusy('');
+      if (line) {
+        updateDoc(doc.id, {title: line.slice(0, 48)});
+        showToast('تمت التسمية الذكية من النص');
+      } else { showToast('لم يُعثر على نص واضح للتسمية'); }
+    } catch (e) { setBusy(''); showToast('تعذرت القراءة الذكية'); }
+  };
+
+  const renderDoc = () => {
+    if (!current) return null;
+    const doc = current;
+    return (
+      <View style={{flex: 1}}>
+        <View style={s.subHeader}>
+          <Pressable style={s.iconBtn} onPress={() => setScreen('home')}>
+            <Icon name="back" size={20} color={t.text} />
+          </Pressable>
+          <View style={{flex: 1}}>
+            <Text style={s.subHeaderTitle} numberOfLines={1}>{doc.title}</Text>
+            <Text style={s.docMeta}>{doc.pages.length} صفحة • {fmtDate(doc.updatedAt)}</Text>
+          </View>
+          <Pressable style={s.iconBtn} onPress={() => updateDoc(doc.id, {favorite: !doc.favorite})}>
+            <Icon name="star" size={20} color={doc.favorite ? '#FFB020' : t.sub} />
+          </Pressable>
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsBar} contentContainerStyle={s.chipsContent}>
+          {folders.filter(f => f !== 'الكل').map(f => (
+            <Chip key={f} label={f} active={doc.folder === f}
+              onPress={() => { updateDoc(doc.id, {folder: f}); showToast(`نُقل إلى ${f}`); }} />
+          ))}
+        </ScrollView>
+
+        <FlatList
+          data={doc.pages}
+          numColumns={2}
+          keyExtractor={(p, i) => p + i}
+          contentContainerStyle={{padding: 14, paddingBottom: 24}}
+          columnWrapperStyle={{gap: 12}}
+          renderItem={({item, index}) => (
+            <Pressable
+              style={({pressed}) => [s.pageCard, pressed && {transform: [{scale: 0.98}]}]}
+              onPress={() => { setPageIdx(index); setScreen('edit'); }}>
+              <Image source={{uri: 'file://' + item}} style={s.pageThumb} resizeMode="cover" />
+              <View style={s.pageNum}><Text style={s.pageNumText}>{index + 1}</Text></View>
+              <View style={{position: 'absolute', bottom: 14, right: 14, flexDirection: 'row', gap: 6}}>
+                <Pressable style={[s.pageNum, {position: 'relative', bottom: 0, left: 0, backgroundColor: 'rgba(8,31,27,0.82)'}]}
+                  onPress={() => movePage(doc, index, 1)}><Text style={s.pageNumText}>›</Text></Pressable>
+                <Pressable style={[s.pageNum, {position: 'relative', bottom: 0, left: 0, backgroundColor: 'rgba(8,31,27,0.82)'}]}
+                  onPress={() => movePage(doc, index, -1)}><Text style={s.pageNumText}>‹</Text></Pressable>
+              </View>
+            </Pressable>
+          )}
+        />
+
+        <View style={s.docActions}>
+          <ToolBtn icon="scan" label="مسح صفحة" onPress={() => doScanMode('document', doc)} />
+          <ToolBtn icon="image" label="استيراد" onPress={() => doImport(doc)} />
+          <ToolBtn icon="download" label="تصدير" onPress={() => {
+            setExportPageSize(defaultPageSize); setExportQuality(pdfQuality); setExportDoc(doc);
+          }} />
+          <ToolBtn icon="file" label="PDF سريع" onPress={() => exportPdf(doc)} />
+          <ToolBtn icon="wand" label="تسمية ذكية" onPress={() => smartRename(doc)} />
+          <ToolBtn icon="copy" label="نسخ المستند" onPress={() => duplicateDoc(doc)} />
+          <ToolBtn icon="split" label="تقسيم هنا" onPress={() => splitDocAt(doc, Math.ceil(doc.pages.length / 2))} />
+          <ToolBtn icon="edit" label="إعادة تسمية" onPress={() => { setRenameDoc(doc); setRenameText(doc.title); }} />
+          <ToolBtn icon="trash" label="حذف" danger onPress={() => deleteDoc(doc)} />
+        </View>
+      </View>
+    );
+  };
+
+  const replacePage = async (doc: Doc, idx: number, newCachePath: string) => {
+    const stored: string[] = await Native.storePages(doc.id, [newCachePath]);
+    const pages = [...doc.pages];
+    const old = pages[idx];
+    pages[idx] = stored[0];
+    updateDoc(doc.id, {pages});
+    Native.deleteFile(old).catch(() => {});
+  };
+
+  const renderEdit = () => {
+    if (!current) return null;
+    const doc = current;
+    const path = doc.pages[pageIdx];
+    if (!path) return null;
+    const applyFilter = async (f: Filter) => {
+      if (f === 'original') { showToast('الصفحة على أصلها المقصوص تلقائيًا'); return; }
+      setBusy('جارٍ تطبيق الفلتر…');
+      try {
+        const out: string = await Native.applyFilter(path, f);
+        await replacePage(doc, pageIdx, out);
+        showToast('تم تطبيق الفلتر');
+      } catch (e: any) { Alert.alert('تعذر الفلتر', String(e?.message || e)); }
+      finally { setBusy(''); }
+    };
+    const rotate = async (deg: number) => {
+      setBusy('جارٍ التدوير…');
+      try {
+        const out: string = await Native.rotate(path, deg);
+        await replacePage(doc, pageIdx, out);
+      } catch (e: any) { Alert.alert('تعذر التدوير', String(e?.message || e)); }
+      finally { setBusy(''); }
+    };
+    const runOcr = async () => {
+      setBusy('جارٍ استخراج النص…');
+      try {
+        const text: string = await Native.ocr(path);
+        setBusy('');
+        setOcrText(text?.trim() ? text : 'لم يُعثر على نص واضح في هذه الصفحة.');
+      } catch (e: any) { setBusy(''); Alert.alert('تعذر استخراج النص', String(e?.message || e)); }
+    };
+    return (
+      <View style={{flex: 1, backgroundColor: darkMode ? '#0A100E' : '#E9EFEC'}}>
+        <View style={s.subHeader}>
+          <Pressable style={s.iconBtn} onPress={() => setScreen('doc')}>
+            <Icon name="back" size={20} color={t.text} />
+          </Pressable>
+          <View style={{flex: 1}}>
+            <Text style={s.subHeaderTitle}>تحرير الصفحة {pageIdx + 1} من {doc.pages.length}</Text>
+            <Text style={s.docMeta}>مقصوصة تلقائيًا بتصحيح المنظور</Text>
+          </View>
+          <Pressable style={s.iconBtn} onPress={() => setPageIdx(Math.max(0, pageIdx - 1))}>
+            <Text style={{color: t.text, fontSize: 18, fontWeight: '700'}}>‹</Text>
+          </Pressable>
+          <Pressable style={s.iconBtn} onPress={() => setPageIdx(Math.min(doc.pages.length - 1, pageIdx + 1))}>
+            <Text style={{color: t.text, fontSize: 18, fontWeight: '700'}}>›</Text>
+          </Pressable>
+        </View>
+
+        <View style={s.editImageWrap}>
+          <Image source={{uri: 'file://' + path}} style={s.editImage} resizeMode="contain" />
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>
+          {FILTERS.map(f => (
+            <Pressable key={f.key} style={s.filterCard} onPress={() => applyFilter(f.key)}>
+              <Image source={{uri: 'file://' + path}} style={s.filterThumb} resizeMode="cover" />
+              <Text style={s.filterLabel}>{f.label}</Text>
+              <Text style={s.filterHint}>{f.hint}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        <View style={s.docActions}>
+          <ToolBtn icon="rotateR" label="تدوير" onPress={() => rotate(90)} />
+          <ToolBtn icon="rotateL" label="عكس" onPress={() => rotate(-90)} />
+          <ToolBtn icon="text" label="استخراج نص" onPress={runOcr} />
+          <ToolBtn icon="download" label="حفظ بالمعرض" onPress={async () => {
+            try { await Native.saveToGallery(path); showToast('حُفظت الصورة في المعرض'); }
+            catch (e: any) { Alert.alert('تعذر الحفظ', String(e?.message || e)); }
+          }} />
+          <ToolBtn icon="share" label="مشاركة JPG" onPress={() => Native.shareFile(path, 'image/jpeg').catch(() => {})} />
+          <ToolBtn icon="sliders" label="ضبط احترافي" onPress={() => setShowAdjust(true)} />
+          <ToolBtn icon="crop" label="قص يدوي" onPress={() => setShowCrop(true)} />
+          <ToolBtn icon="flip" label="قلب أفقي" onPress={async () => {
+            const out: string = await Native.transformImage(path, 0, true, false, 0, 0, 0, 0);
+            await replacePage(doc, pageIdx, out);
+          }} />
+          <ToolBtn icon="signature" label="توقيع" onPress={() => { setStrokes([]); setDrawMode('signature'); }} />
+          <ToolBtn icon="edit" label="رسم وتعليق" onPress={() => { setStrokes([]); setDrawMode('drawing'); }} />
+          <ToolBtn icon="layers" label="علامة مائية" onPress={() => { setWatermarkText(defaultWatermark); setShowWatermark(true); }} />
+          <ToolBtn icon="trash" label="حذف الصفحة" danger onPress={() => {
+            Alert.alert('حذف الصفحة', 'سيتم حذف هذه الصفحة من المستند.', [
+              {text: 'إلغاء', style: 'cancel'},
+              {text: 'حذف', style: 'destructive', onPress: async () => {
+                const pages = doc.pages.filter((_, i) => i !== pageIdx);
+                await Native.deleteFile(path).catch(() => {});
+                if (pages.length === 0) { deleteDoc(doc); return; }
+                updateDoc(doc.id, {pages});
+                setPageIdx(Math.max(0, pageIdx - 1));
+                setScreen('doc');
+              }},
+            ]);
+          }} />
+        </View>
+      </View>
+    );
+  };
+
+  const tabBtn = (key: Screen, icon: string, label: string) => {
+    const active = screen === key || (key === 'home' && (screen === 'doc' || screen === 'edit'));
+    return (
+      <Pressable style={s.tabBtn} onPress={() => setScreen(key)}>
+        <Icon name={icon} size={23} color={active ? t.primary : t.sub} sw={active ? 2.3 : 1.8} />
+        <Text style={[s.tabLabel, active && {color: t.primary, fontWeight: '800'}]}>{label}</Text>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View style={[s.root, {direction: 'rtl'}]}>
+      <StatusBar barStyle="light-content" backgroundColor={t.header} />
+      <Animated.View style={{flex: 1, opacity: fade, transform: [{translateY: fade.interpolate({inputRange: [0, 1], outputRange: [10, 0]})}]}}>
+        {screen === 'home' && renderHome()}
+        {screen === 'folders' && renderFolders()}
+        {screen === 'settings' && renderSettings()}
+        {screen === 'doc' && renderDoc()}
+        {screen === 'edit' && renderEdit()}
+        {screen === 'tools' && renderTools()}
+        {screen === 'about' && renderAbout()}
+      </Animated.View>
+
+      {(screen === 'home' || screen === 'folders' || screen === 'tools') && (
+        <>
+          <Pressable style={s.importFab} onPress={() => doImport()}>
+            <Icon name="image" size={22} color={t.primaryDark} />
+          </Pressable>
+          <Animated.View style={[s.fabWrap, {transform: [{scale: fabScale}]}]}>
+            <Pressable style={s.fab} onPress={() => doScanMode('document')}>
+              <Icon name="scan" size={30} color="#fff" sw={2.1} />
+            </Pressable>
+          </Animated.View>
+        </>
+      )}
+
+      <View style={s.tabBar}>
+        {tabBtn('home', 'home', 'المستندات')}
+        {tabBtn('folders', 'folder', 'المجلدات')}
+        <View style={{width: 84}} />
+        {tabBtn('tools', 'wand', 'أدوات')}
+        {tabBtn('settings', 'settings', 'الإعدادات')}
+      </View>
+
+      {busy ? (
+        <View style={s.busyOverlay}>
+          <View style={s.busyCard}>
+            <ActivityIndicator size="large" color={t.primary} />
+            <Text style={s.busyText}>{busy}</Text>
+          </View>
+        </View>
+      ) : null}
+
+      {toast ? (
+        <View style={s.toast}><Text style={s.toastText}>{toast}</Text></View>
+      ) : null}
+
+      <Modal visible={!!sheetDoc} transparent animationType="slide" onRequestClose={() => setSheetDoc(null)}>
+        <Pressable style={s.sheetBackdrop} onPress={() => setSheetDoc(null)}>
+          <Pressable style={s.sheet} onPress={() => {}}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle} numberOfLines={1}>{sheetDoc?.title}</Text>
+            {sheetDoc && (<>
+              <Pressable style={s.sheetRow} onPress={() => { const d = sheetDoc; setSheetDoc(null); setExportPageSize(defaultPageSize); setExportQuality(pdfQuality); setExportDoc(d); }}>
+                <Icon name="download" size={21} color={t.primaryDark} /><Text style={s.sheetRowText}>مركز التصدير: PDF وWord وصور وZIP</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => {
+                setSelectedIds(prev => prev.includes(sheetDoc.id) ? prev.filter(id => id !== sheetDoc.id) : [...prev, sheetDoc.id]);
+                setSheetDoc(null); showToast('اضغط مطولًا على مستندات أخرى ثم دمج');
+              }}>
+                <Icon name="checkSquare" size={21} color={t.primaryDark} /><Text style={s.sheetRowText}>تحديد للدمج</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { const d = sheetDoc; setSheetDoc(null); duplicateDoc(d); }}>
+                <Icon name="copy" size={21} color={t.primaryDark} /><Text style={s.sheetRowText}>نسخ المستند</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { setRenameDoc(sheetDoc); setRenameText(sheetDoc.title); setSheetDoc(null); }}>
+                <Icon name="edit" size={21} color={t.primaryDark} /><Text style={s.sheetRowText}>إعادة تسمية</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { updateDoc(sheetDoc.id, {favorite: !sheetDoc.favorite}); setSheetDoc(null); }}>
+                <Icon name="star" size={21} color="#FFB020" /><Text style={s.sheetRowText}>{sheetDoc.favorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => deleteDoc(sheetDoc)}>
+                <Icon name="trash" size={21} color={t.danger} /><Text style={[s.sheetRowText, {color: t.danger}]}>حذف المستند</Text>
+              </Pressable>
+            </>)}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={!!renameDoc} transparent animationType="fade" onRequestClose={() => setRenameDoc(null)}>
+        <View style={s.modalBackdrop}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>إعادة تسمية المستند</Text>
+            <TextInput value={renameText} onChangeText={setRenameText} style={s.modalInput} autoFocus />
+            <View style={{flexDirection: 'row', gap: 10, marginTop: 16}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center'}]} onPress={() => {
+                if (renameDoc && renameText.trim()) updateDoc(renameDoc.id, {title: renameText.trim()});
+                setRenameDoc(null); showToast('تم تغيير الاسم');
+              }}>
+                <Icon name="check" size={19} color="#fff" /><Text style={s.primaryBtnText}>حفظ</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setRenameDoc(null)}>
+                <Text style={{color: t.text, fontWeight: '700'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={ocrText !== null} transparent animationType="slide" onRequestClose={() => setOcrText(null)}>
+        <View style={s.modalBackdrop}>
+          <View style={[s.modalCard, {maxHeight: '78%'}]}>
+            <View style={{flexDirection: 'row', alignItems: 'center'}}>
+              <Text style={[s.modalTitle, {flex: 1}]}>النص المستخرج</Text>
+              <Pressable onPress={() => setOcrText(null)}><Icon name="x" size={21} color={t.sub} /></Pressable>
+            </View>
+            <ScrollView style={{marginTop: 10}}>
+              <Text selectable style={s.ocrText}>{ocrText}</Text>
+            </ScrollView>
+            <Pressable style={[s.primaryBtn, {justifyContent: 'center', marginTop: 14}]} onPress={async () => {
+              await Native.setClipboard(ocrText || '').catch(() => {});
+              showToast('نُسخ النص');
+            }}>
+              <Icon name="copy" size={19} color="#fff" /><Text style={s.primaryBtnText}>نسخ النص</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={locked} transparent={false} animationType="fade">
+        <View style={{flex: 1, backgroundColor: t.header, alignItems: 'center', justifyContent: 'center', padding: 28, direction: 'rtl'}}>
+          <View style={{width: 92, height: 92, borderRadius: 28, backgroundColor: 'rgba(255,255,255,0.13)', alignItems: 'center', justifyContent: 'center'}}>
+            <Icon name="lock" size={46} color="#fff" />
+          </View>
+          <Text style={{color: '#fff', fontSize: 25, fontWeight: '900', marginTop: 20}}>Advanced Cam Scan</Text>
+          <Text style={{color: '#A9D8CE', marginTop: 7}}>أدخل الرقم السري لفتح مستنداتك</Text>
+          <TextInput value={pinInput} onChangeText={setPinInput} keyboardType="number-pad"
+            secureTextEntry placeholder="••••" placeholderTextColor="#7FA79D"
+            style={{width: '100%', height: 58, borderRadius: 17, backgroundColor: '#fff', textAlign: 'center', fontSize: 22, marginTop: 26, color: '#12211D'}} />
+          <Pressable style={[s.primaryBtn, {width: '100%', justifyContent: 'center'}]} onPress={async () => {
+            const hash = await Native.hashText(pinInput);
+            if (hash === pinHash) { setLocked(false); setPinInput(''); }
+            else { Alert.alert('رقم سري غير صحيح'); }
+          }}>
+            <Icon name="check" size={20} color="#fff" /><Text style={s.primaryBtnText}>فتح التطبيق</Text>
+          </Pressable>
+        </View>
+      </Modal>
+
+      <Modal visible={!!exportDoc} transparent animationType="slide" onRequestClose={() => setExportDoc(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '88%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>مركز التصدير</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <Text style={s.infoText}>الصيغة</Text>
+              <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
+                {[['pdf', 'PDF'], ['docx', 'Word DOCX'], ['txt', 'TXT'], ['jpg', 'JPG'], ['png', 'PNG'], ['webp', 'WEBP'], ['zip', 'ZIP شامل']].map(([key, label]) => (
+                  <Chip key={key} label={label} active={exportFormat === key} onPress={() => setExportFormat(key)} />
+                ))}
+              </View>
+              {(exportFormat === 'pdf' || exportFormat === 'zip') && (<>
+                <Text style={[s.infoText, {marginTop: 16}]}>مقاس الصفحة</Text>
+                <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
+                  {['A4', 'A5', 'A3', 'LETTER', 'LEGAL'].map(size => (
+                    <Chip key={size} label={size} active={exportPageSize === size} onPress={() => setExportPageSize(size)} />
+                  ))}
+                </View>
+                <Text style={[s.infoText, {marginTop: 16}]}>الاتجاه</Text>
+                <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
+                  {[['auto', 'تلقائي'], ['portrait', 'عمودي'], ['landscape', 'أفقي']].map(([key, label]) => (
+                    <Chip key={key} label={label} active={exportOrientation === key} onPress={() => setExportOrientation(key)} />
+                  ))}
+                </View>
+              </>)}
+              <Text style={[s.infoText, {marginTop: 16}]}>الجودة والضغط</Text>
+              <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
+                {[['high', 'عالية'], ['medium', 'متوسطة'], ['small', 'مضغوطة']].map(([key, label]) => (
+                  <Chip key={key} label={label} active={exportQuality === key} onPress={() => setExportQuality(key)} />
+                ))}
+              </View>
+              {(exportFormat === 'docx' || exportFormat === 'zip') && (
+                <Pressable style={[s.settingRow, {marginTop: 16}]} onPress={() => setDocxImages(v => !v)}>
+                  <View style={[s.toolIcon, {backgroundColor: t.soft}]}><Icon name="image" size={21} color={t.primaryDark} /></View>
+                  <View style={{flex: 1}}>
+                    <Text style={s.folderName}>تضمين صور الصفحات في Word</Text>
+                    <Text style={s.docMeta}>نص OCR منظم ثم صور الصفحات داخل DOCX</Text>
+                  </View>
+                  <View style={[s.switchTrack, docxImages && {backgroundColor: t.primary}]}>
+                    <View style={[s.switchThumb, docxImages && {transform: [{translateX: -20}]}]} />
+                  </View>
+                </Pressable>
+              )}
+              <Text style={[s.infoText, {marginTop: 12}]}>
+                Word وTXT يعتمدان على OCR الإنجليزي/اللاتيني على الجهاز.
+              </Text>
+            </ScrollView>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={() => performExport('share')}>
+                <Icon name="share" size={18} color="#fff" /><Text style={s.primaryBtnText}>مشاركة</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => performExport('save')}>
+                <Text style={{color: t.text, fontWeight: '900'}}>حفظ</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => performExport('print')}>
+                <Text style={{color: t.text, fontWeight: '900'}}>طباعة</Text>
+              </Pressable>
+            </View>
+            <Pressable style={[s.ghostBtn, {marginTop: 9}]} onPress={() => setExportDoc(null)}>
+              <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!barcodeResult} transparent animationType="slide" onRequestClose={() => setBarcodeResult(null)}>
+        <View style={s.modalBackdrop}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>نتيجة QR / باركود</Text>
+            <Text selectable style={[s.ocrText, {marginTop: 14}]}>{barcodeResult?.displayValue || barcodeResult?.rawValue}</Text>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 18}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                await Native.setClipboard(barcodeResult?.rawValue || '');
+                showToast('نُسخت النتيجة');
+              }}>
+                <Icon name="copy" size={18} color="#fff" /><Text style={s.primaryBtnText}>نسخ</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setBarcodeResult(null)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إغلاق</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showAdjust && !!current} transparent animationType="slide" onRequestClose={() => setShowAdjust(false)}>
+        <View style={s.sheetBackdrop}>
+          <View style={s.sheet}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>ضبط احترافي للصورة</Text>
+            <Slider label="السطوع" value={adjust.brightness} min={-100} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
+              onChange={(v: number) => setAdjust(prev => ({...prev, brightness: v}))} />
+            <Slider label="التباين" value={adjust.contrast} min={-100} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
+              onChange={(v: number) => setAdjust(prev => ({...prev, contrast: v}))} />
+            <Slider label="التشبع" value={adjust.saturation} min={-100} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
+              onChange={(v: number) => setAdjust(prev => ({...prev, saturation: v}))} />
+            <Slider label="الحدة" value={adjust.sharpness} min={0} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
+              onChange={(v: number) => setAdjust(prev => ({...prev, sharpness: v}))} />
+            <Slider label="حرارة اللون" value={adjust.temperature} min={-100} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
+              onChange={(v: number) => setAdjust(prev => ({...prev, temperature: v}))} />
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 8}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                if (!current) return;
+                setBusy('جارٍ تطبيق الضبط…');
+                try {
+                  const out: string = await Native.adjustImage(
+                    current.pages[pageIdx], adjust.brightness, adjust.contrast,
+                    adjust.saturation, adjust.sharpness, adjust.temperature);
+                  await replacePage(current, pageIdx, out);
+                  setShowAdjust(false); showToast('تم تطبيق الضبط الاحترافي');
+                } catch (e: any) { Alert.alert('تعذر الضبط', String(e?.message || e)); }
+                finally { setBusy(''); }
+              }}>
+                <Icon name="check" size={18} color="#fff" /><Text style={s.primaryBtnText}>تطبيق</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setShowAdjust(false)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showCrop && !!current} transparent animationType="slide" onRequestClose={() => setShowCrop(false)}>
+        <View style={s.sheetBackdrop}>
+          <View style={s.sheet}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>قص يدوي دقيق</Text>
+            <Text style={[s.infoText, {marginBottom: 14}]}>النسب المئوية المقصوصة من كل جهة. القص الذكي التلقائي يظل متاحًا من زر المسح.</Text>
+            {([['left', 'من اليسار'], ['right', 'من اليمين'], ['top', 'من الأعلى'], ['bottom', 'من الأسفل']] as const).map(([key, label]) => (
+              <Slider key={key} label={label} value={cropInsets[key]} min={0} max={40}
+                color={t.primary} textColor={t.text} subColor={t.sub}
+                onChange={(v: number) => setCropInsets(prev => ({...prev, [key]: v}))} />
+            ))}
+            <View style={{flexDirection: 'row', gap: 9}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                if (!current) return;
+                setBusy('جارٍ القص…');
+                try {
+                  const out: string = await Native.transformImage(
+                    current.pages[pageIdx], 0, false, false,
+                    cropInsets.left / 100, cropInsets.top / 100,
+                    cropInsets.right / 100, cropInsets.bottom / 100);
+                  await replacePage(current, pageIdx, out);
+                  setShowCrop(false); setCropInsets({left: 0, top: 0, right: 0, bottom: 0});
+                  showToast('تم القص');
+                } catch (e: any) { Alert.alert('تعذر القص', String(e?.message || e)); }
+                finally { setBusy(''); }
+              }}>
+                <Icon name="crop" size={18} color="#fff" /><Text style={s.primaryBtnText}>تطبيق القص</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setShowCrop(false)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!drawMode && !!current} transparent animationType="slide" onRequestClose={() => setDrawMode(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={s.sheet}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>{drawMode === 'signature' ? 'ارسم توقيعك' : 'رسم وتعليق على الصفحة'}</Text>
+            <DrawingPad strokes={strokes} setStrokes={setStrokes}
+              color={drawMode === 'signature' ? '#0F2D5A' : '#DC2626'}
+              bg={darkMode ? '#101B18' : '#FFFFFF'} />
+            {drawMode === 'drawing' && (
+              <TextInput value={noteText} onChangeText={setNoteText}
+                placeholder="نص تعليق اختياري أعلى الصفحة" placeholderTextColor={t.sub} style={s.modalInput} />
+            )}
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                if (!current || !drawMode) return;
+                setBusy('جارٍ الحفظ على الصفحة…');
+                try {
+                  const json = JSON.stringify(strokes);
+                  const out: string = await Native.annotateImage(
+                    current.pages[pageIdx], '',
+                    drawMode === 'signature' ? json : '',
+                    drawMode === 'drawing' ? json : '',
+                    drawMode === 'drawing' ? noteText : '');
+                  await replacePage(current, pageIdx, out);
+                  setDrawMode(null); setStrokes([]); setNoteText('');
+                  showToast('تم الحفظ على الصفحة');
+                } catch (e: any) { Alert.alert('تعذر الحفظ', String(e?.message || e)); }
+                finally { setBusy(''); }
+              }}>
+                <Icon name="check" size={18} color="#fff" /><Text style={s.primaryBtnText}>حفظ</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setStrokes([])}>
+                <Text style={{color: t.text, fontWeight: '800'}}>مسح</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setDrawMode(null)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showWatermark && !!current} transparent animationType="fade" onRequestClose={() => setShowWatermark(false)}>
+        <View style={s.modalBackdrop}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>علامة مائية</Text>
+            <TextInput value={watermarkText} onChangeText={setWatermarkText}
+              placeholder="نص العلامة المائية" placeholderTextColor={t.sub} style={s.modalInput} autoFocus />
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                if (!current) return;
+                setBusy('جارٍ إضافة العلامة…');
+                try {
+                  const out: string = await Native.annotateImage(
+                    current.pages[pageIdx], watermarkText, '', '', '');
+                  await replacePage(current, pageIdx, out);
+                  setShowWatermark(false); showToast('أُضيفت العلامة المائية');
+                } catch (e: any) { Alert.alert('تعذر الإضافة', String(e?.message || e)); }
+                finally { setBusy(''); }
+              }}>
+                <Icon name="check" size={18} color="#fff" /><Text style={s.primaryBtnText}>تطبيق</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setShowWatermark(false)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+    </View>
+  );
+}
+
+function styles(t: Theme) {
+  return StyleSheet.create({
+    root: {flex: 1, backgroundColor: t.bg},
+    header: {backgroundColor: t.header, paddingTop: 18, paddingHorizontal: 18, paddingBottom: 16, borderBottomLeftRadius: 26, borderBottomRightRadius: 26},
+    headerRow: {flexDirection: 'row', alignItems: 'center'},
+    headerTitle: {color: '#fff', fontSize: 26, fontWeight: '900', textAlign: 'right'},
+    headerSub: {color: '#A9D8CE', fontSize: 13, marginTop: 3, textAlign: 'right'},
+    headerIconBtn: {width: 42, height: 42, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center'},
+    searchBox: {flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: t.card, borderRadius: 16, paddingHorizontal: 14, height: 50, marginTop: 16},
+    searchInput: {flex: 1, color: t.text, fontSize: 15, textAlign: 'right', padding: 0},
+    statsRow: {flexDirection: 'row', alignItems: 'center', marginTop: 16, backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 16, paddingVertical: 10},
+    stat: {flex: 1, alignItems: 'center'},
+    statNum: {color: '#fff', fontSize: 19, fontWeight: '900'},
+    statLbl: {color: '#A9D8CE', fontSize: 12, marginTop: 1},
+    statDivider: {width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.22)'},
+    chipsBar: {flexGrow: 0, marginTop: 12},
+    chipsContent: {paddingHorizontal: 14, gap: 8},
+    chip: {paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: t.chip, borderWidth: 1, borderColor: t.line},
+    chipText: {color: t.text, fontSize: 13.5, fontWeight: '700'},
+    toolbar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4},
+    toolbarTitle: {color: t.text, fontSize: 16, fontWeight: '800'},
+    iconBtn: {width: 40, height: 40, borderRadius: 13, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center'},
+    empty: {flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36, paddingBottom: 90},
+    emptyTitle: {color: t.text, fontSize: 20, fontWeight: '900', marginTop: 14},
+    emptySub: {color: t.sub, fontSize: 14, lineHeight: 22, textAlign: 'center', marginTop: 8},
+    primaryBtn: {flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: t.primary, borderRadius: 15, paddingHorizontal: 20, paddingVertical: 13, marginTop: 18},
+    primaryBtnSmall: {flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: t.primary, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12},
+    primaryBtnText: {color: '#fff', fontSize: 15, fontWeight: '800'},
+    ghostBtn: {alignItems: 'center', justifyContent: 'center', borderRadius: 15, paddingVertical: 13, backgroundColor: t.chip},
+    docCard: {flex: 1, backgroundColor: t.card, borderRadius: 19, padding: 10, marginBottom: 12, borderWidth: 1, borderColor: t.line, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: {width: 0, height: 4}, elevation: 2},
+    docThumb: {width: '100%', height: (W - 40) / 2 * 1.18, borderRadius: 13, backgroundColor: t.chip},
+    pageBadge: {position: 'absolute', top: 18, left: 18, backgroundColor: 'rgba(8,31,27,0.78)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4},
+    pageBadgeText: {color: '#fff', fontSize: 11.5, fontWeight: '800'},
+    favBadge: {position: 'absolute', top: 18, right: 18, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center'},
+    docTitle: {color: t.text, fontSize: 15, fontWeight: '800', marginTop: 10, textAlign: 'right'},
+    docMeta: {color: t.sub, fontSize: 12, marginTop: 3, textAlign: 'right'},
+    docRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 17, padding: 10, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    docRowThumb: {width: 56, height: 70, borderRadius: 10, backgroundColor: t.chip},
+    screenTitle: {color: t.text, fontSize: 25, fontWeight: '900', textAlign: 'right'},
+    screenSub: {color: t.sub, fontSize: 13.5, marginTop: 4, marginBottom: 16, textAlign: 'right'},
+    folderRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 17, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    folderName: {color: t.text, fontSize: 15.5, fontWeight: '800', textAlign: 'right'},
+    addFolderBox: {flexDirection: 'row', gap: 10, marginTop: 8},
+    addFolderInput: {flex: 1, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, borderRadius: 14, paddingHorizontal: 14, color: t.text, textAlign: 'right', height: 48},
+    settingRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 17, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    switchTrack: {width: 50, height: 30, borderRadius: 15, backgroundColor: t.chip, justifyContent: 'center', paddingHorizontal: 4},
+    switchThumb: {width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 4, elevation: 2},
+    infoCard: {backgroundColor: t.card, borderRadius: 17, padding: 16, marginTop: 6, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    infoTitle: {color: t.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right'},
+    infoText: {color: t.sub, fontSize: 13.5, lineHeight: 22, marginTop: 7, textAlign: 'right'},
+    subHeader: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 8},
+    subHeaderTitle: {color: t.text, fontSize: 18, fontWeight: '900', textAlign: 'right'},
+    pageCard: {flex: 1, backgroundColor: t.card, borderRadius: 17, padding: 8, marginBottom: 12, borderWidth: 1, borderColor: t.line},
+    pageThumb: {width: '100%', height: (W - 40) / 2 * 1.25, borderRadius: 12, backgroundColor: t.chip},
+    pageNum: {position: 'absolute', bottom: 16, left: 16, minWidth: 26, height: 26, borderRadius: 13, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7},
+    pageNumText: {color: '#fff', fontSize: 12.5, fontWeight: '900'},
+    docActions: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line, paddingVertical: 10, paddingHorizontal: 6},
+    toolBtn: {alignItems: 'center', width: W / 3 - 14, paddingVertical: 6},
+    toolIcon: {width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
+    toolLabel: {color: t.text, fontSize: 12, fontWeight: '700', marginTop: 6},
+    editImageWrap: {flex: 1, marginHorizontal: 16, marginVertical: 8, borderRadius: 20, overflow: 'hidden', backgroundColor: t.card, borderWidth: 1, borderColor: t.line},
+    editImage: {flex: 1, width: '100%'},
+    filterRow: {paddingHorizontal: 14, gap: 10, paddingVertical: 8},
+    filterCard: {alignItems: 'center', width: 84},
+    filterThumb: {width: 84, height: 84, borderRadius: 15, backgroundColor: t.chip, borderWidth: 2, borderColor: t.line},
+    filterLabel: {color: t.text, fontSize: 13, fontWeight: '800', marginTop: 7},
+    filterHint: {color: t.sub, fontSize: 11, marginTop: 1},
+    tabBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line, paddingTop: 8, paddingBottom: 12, paddingHorizontal: 10},
+    tabBtn: {alignItems: 'center', gap: 3, minWidth: 72},
+    tabLabel: {color: t.sub, fontSize: 12},
+    fabWrap: {position: 'absolute', bottom: 44, alignSelf: 'center', zIndex: 20},
+    fab: {width: 72, height: 72, borderRadius: 36, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: t.bg, shadowColor: t.primaryDark, shadowOpacity: 0.45, shadowRadius: 14, shadowOffset: {width: 0, height: 7}, elevation: 9},
+    importFab: {position: 'absolute', bottom: 58, left: 22, width: 52, height: 52, borderRadius: 26, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', elevation: 5, zIndex: 19},
+    busyOverlay: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', zIndex: 50},
+    busyCard: {backgroundColor: t.card, borderRadius: 20, paddingHorizontal: 30, paddingVertical: 24, alignItems: 'center', gap: 14},
+    busyText: {color: t.text, fontSize: 15, fontWeight: '800'},
+    toast: {position: 'absolute', bottom: 132, alignSelf: 'center', backgroundColor: '#10201C', borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11, zIndex: 60},
+    toastText: {color: '#fff', fontSize: 13.5, fontWeight: '700'},
+    sheetBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', justifyContent: 'flex-end'},
+    sheet: {backgroundColor: t.card, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: 30},
+    sheetHandle: {width: 44, height: 5, borderRadius: 3, backgroundColor: t.line, alignSelf: 'center', marginBottom: 14},
+    sheetTitle: {color: t.text, fontSize: 17, fontWeight: '900', marginBottom: 10, textAlign: 'right'},
+    sheetRow: {flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line},
+    sheetRowText: {color: t.text, fontSize: 15, fontWeight: '700'},
+    modalBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', padding: 22},
+    modalCard: {width: '100%', backgroundColor: t.card, borderRadius: 22, padding: 20},
+    modalTitle: {color: t.text, fontSize: 17, fontWeight: '900', textAlign: 'right'},
+    modalInput: {backgroundColor: t.chip, borderRadius: 14, paddingHorizontal: 14, height: 52, color: t.text, fontSize: 15, textAlign: 'right', marginTop: 14},
+    ocrText: {color: t.text, fontSize: 14.5, lineHeight: 24, textAlign: 'right'},
+  });
+}
