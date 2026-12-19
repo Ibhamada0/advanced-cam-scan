@@ -15,7 +15,7 @@ The app checks for updates automatically on launch, and you can also check manua
 
 ## ✨ Features
 
-- **Smart auto scan** — ML Kit Document Scanner (full mode): automatic edge detection, perspective correction, lighting enhancement, gallery import, up to 100 pages per scan.
+- **Smart auto scan** — ML Kit Document Scanner (full mode): automatic edge detection, perspective correction, gallery import, up to 100 pages per scan. Manual corner refinement with a magnifier, safety margin, and real edge detection + perspective crop for gallery imports.
 - **Original quality preserved** — scans/imports are saved untouched at full resolution by default (no recompression); optional gentle enhancement (partial shadow removal blended with the original) can be enabled in Settings. EXIF orientation correction.
 - **Scan modes** — documents, ID card (front + back on one page), book (split facing pages, right page first for Arabic books), QR & barcode scanning, PDF import into editable documents.
 - **Professional photo editing** — filters (smart, document, enhance, photo, vivid, warm, cool, grayscale, black & white, sepia, invert), brightness/contrast/saturation/sharpness/temperature sliders, manual crop with aspect ratios, rotate, flip, drawn signature, annotations, text notes, watermark.
@@ -75,7 +75,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 
 ## ✨ المميزات
 
-- **مسح ذكي تلقائي** بـ ML Kit: تحديد حواف، تصحيح منظور، تحسين إضاءة، استيراد من المعرض، لحد 100 صفحة.
+- **مسح ذكي تلقائي** بـ ML Kit: تحديد حواف وتصحيح منظور واستيراد من المعرض لحد 100 صفحة، مع تعديل زوايا يدوي بمكبر وهامش أمان وكشف حواف فعلي لصور المعرض.
 - **حفظ الجودة الأصلية**: المسح والاستيراد بيتحفظوا كما هما بدقة كاملة افتراضيًا بدون إعادة ضغط، والتحسين الخفيف اختياري من الإعدادات.
 - **أوضاع مسح**: مستندات، بطاقة هوية (وجهين في صفحة)، كتاب (تقسيم الصفحتين)، QR وباركود، استيراد PDF.
 - **تعديل احترافي**: فلاتر كتير، منزلقات سطوع وتباين وتشبع وحدة وحرارة لون، قص وتدوير وقلب، توقيع، تعليق ورسم، علامة مائية.
