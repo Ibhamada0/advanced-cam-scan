@@ -177,18 +177,25 @@ function autoTitle(): string {
 }
 
 function Slider({label, value, min, max, onChange, color, textColor, subColor}: any) {
-  const [width, setWidth] = useState(1);
-  const ratio = (value - min) / (max - min);
+  const widthRef = useRef(1);
+  const cfgRef = useRef({min, max, onChange});
+  cfgRef.current = {min, max, onChange};
+  const ratio = Math.max(0, Math.min(1, (value - min) / (max - min)));
   const responder = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: e => {
-      const x = Math.max(0, Math.min(width, e.nativeEvent.locationX));
-      onChange(Math.round(min + (x / width) * (max - min)));
+      const {min: mn, max: mx, onChange: oc} = cfgRef.current;
+      const w = Math.max(1, widthRef.current);
+      const x = Math.max(0, Math.min(w, e.nativeEvent.locationX));
+      oc(Math.round(mn + (x / w) * (mx - mn)));
     },
     onPanResponderMove: e => {
-      const x = Math.max(0, Math.min(width, e.nativeEvent.locationX));
-      onChange(Math.round(min + (x / width) * (max - min)));
+      const {min: mn, max: mx, onChange: oc} = cfgRef.current;
+      const w = Math.max(1, widthRef.current);
+      const x = Math.max(0, Math.min(w, e.nativeEvent.locationX));
+      oc(Math.round(mn + (x / w) * (mx - mn)));
     },
   })).current;
   return (
@@ -199,8 +206,8 @@ function Slider({label, value, min, max, onChange, color, textColor, subColor}: 
       </View>
       <View
         {...responder.panHandlers}
-        onLayout={e => setWidth(Math.max(1, e.nativeEvent.layout.width))}
-        style={{height: 28, justifyContent: 'center', direction: 'ltr'}}>
+        onLayout={e => { widthRef.current = Math.max(1, e.nativeEvent.layout.width); }}
+        style={{height: 36, justifyContent: 'center', direction: 'ltr'}} hitSlop={{top: 8, bottom: 8}}>
         <View style={{height: 6, borderRadius: 3, backgroundColor: '#D9E5E1', overflow: 'hidden'}}>
           <View style={{width: `${ratio * 100}%`, height: 6, backgroundColor: color}} />
         </View>
@@ -1469,7 +1476,7 @@ export default function App() {
 
       <Modal visible={scanSheet} transparent animationType="slide" onRequestClose={() => setScanSheet(false)}>
         <Pressable style={s.sheetBackdrop} onPress={() => setScanSheet(false)}>
-          <Pressable style={s.sheet} onPress={() => {}}>
+          <Pressable style={[s.sheet, {maxHeight: '92%'}]} onPress={() => {}}>
             <View style={s.sheetHandle} />
             <Text style={s.sheetTitle}>نوع المسح</Text>
             <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 9}}>
@@ -1612,7 +1619,7 @@ export default function App() {
 
       <Modal visible={!!sheetDoc} transparent animationType="slide" onRequestClose={() => setSheetDoc(null)}>
         <Pressable style={s.sheetBackdrop} onPress={() => setSheetDoc(null)}>
-          <Pressable style={s.sheet} onPress={() => {}}>
+          <Pressable style={[s.sheet, {maxHeight: '88%'}]} onPress={() => {}}>
             <View style={s.sheetHandle} />
             <Text style={s.sheetTitle} numberOfLines={1}>{sheetDoc?.title}</Text>
             {sheetDoc && (<>
@@ -1798,9 +1805,10 @@ export default function App() {
 
       <Modal visible={showAdjust && !!current} transparent animationType="slide" onRequestClose={() => setShowAdjust(false)}>
         <View style={s.sheetBackdrop}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
             <View style={s.sheetHandle} />
             <Text style={s.sheetTitle}>ضبط احترافي للصورة</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
             <Slider label="السطوع" value={adjust.brightness} min={-100} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
               onChange={(v: number) => setAdjust(prev => ({...prev, brightness: v}))} />
             <Slider label="التباين" value={adjust.contrast} min={-100} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
@@ -1811,6 +1819,7 @@ export default function App() {
               onChange={(v: number) => setAdjust(prev => ({...prev, sharpness: v}))} />
             <Slider label="حرارة اللون" value={adjust.temperature} min={-100} max={100} color={t.primary} textColor={t.text} subColor={t.sub}
               onChange={(v: number) => setAdjust(prev => ({...prev, temperature: v}))} />
+            </ScrollView>
             <View style={{flexDirection: 'row', gap: 9, marginTop: 8}}>
               <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
                 if (!current) return;
@@ -1879,9 +1888,10 @@ export default function App() {
           <View style={[s.sheet, {maxHeight: '94%'}]}>
             <View style={s.sheetHandle} />
             <Text style={s.sheetTitle}>تحسين بريميوم — معاينة قبل التطبيق</Text>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{paddingBottom: 6}}>
             <Text style={[s.infoText, {marginBottom: 10}]}>الأصل محفوظ بدون تبوظ. جرّب الوضع والقوة، وقارن قبل/بعد، وبعد التطبيق تقدر تتراجع.</Text>
             {current ? (
-              <View style={{borderRadius: 16, overflow: 'hidden', backgroundColor: '#111', aspectRatio: 0.95}}>
+              <View style={{borderRadius: 16, overflow: 'hidden', backgroundColor: '#111', height: 300}}>
                 <Image
                   source={{uri: 'file://' + (!showBefore && enhancePreviewPath ? enhancePreviewPath : current.pages[pageIdx])}}
                   style={{width: '100%', height: '100%'}} resizeMode="contain" />
@@ -1905,7 +1915,8 @@ export default function App() {
             <Pressable style={[s.ghostBtn, {marginBottom: 9}]} onPress={() => refreshEnhancePreview(enhanceMode, enhanceStrength)}>
               <Text style={{color: t.text, fontWeight: '800'}}>تحديث المعاينة بالقوة المختارة</Text>
             </Pressable>
-            <View style={{flexDirection: 'row', gap: 9}}>
+            </ScrollView>
+            <View style={{flexDirection: 'row', gap: 9, paddingTop: 10}}>
               <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
                 if (!current) return;
                 if (enhanceMode === 'original') { setShowEnhance(false); showToast('الصفحة على أصلها'); return; }
@@ -1930,7 +1941,7 @@ export default function App() {
 
       <Modal visible={!!drawMode && !!current} transparent animationType="slide" onRequestClose={() => setDrawMode(null)}>
         <View style={s.sheetBackdrop}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, {maxHeight: '94%'}]}>
             <View style={s.sheetHandle} />
             <Text style={s.sheetTitle}>{drawMode === 'signature' ? 'ارسم توقيعك' : 'رسم وتعليق على الصفحة'}</Text>
             <DrawingPad strokes={strokes} setStrokes={setStrokes}
