@@ -1049,7 +1049,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         document.append("xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">")
         document.append("<w:body>")
         document.append(docxParagraph(title.ifBlank { "Advanced Cam Scan" }, "Title", "center"))
-        document.append(docxParagraph("تم الإنشاء بواسطة Advanced Cam Scan — إبراهيم / Ibrahim", null, "center"))
+        document.append(docxParagraph("تم الإنشاء بواسطة Advanced Cam Scan — IBHAMADA", null, "center"))
         val sections = body.split(Regex("\\n\\s*---\\s*\\n"))
         sections.forEachIndexed { index, section ->
             if (sections.size > 1) document.append(docxParagraph("الصفحة ${index + 1}", "Heading1"))
@@ -1090,7 +1090,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
               xmlns:dc="http://purl.org/dc/elements/1.1/">
               <dc:title>${escapeXml(title)}</dc:title>
-              <dc:creator>Ibrahim</dc:creator>
+              <dc:creator>IBHAMADA</dc:creator>
               <cp:lastModifiedBy>Advanced Cam Scan</cp:lastModifiedBy>
             </cp:coreProperties>""".trimIndent()
 
