@@ -235,6 +235,49 @@ function DrawingPad({strokes, setStrokes, color, bg}: any) {
 }
 
 
+function CornerEditor({uri, corners, setCorners, color}: any) {
+  const [size, setSize] = useState({width: 1, height: 1});
+  const [drag, setDrag] = useState(-1);
+  const move = (e: any) => {
+    if (drag < 0) return;
+    const x = Math.max(0, Math.min(1, e.nativeEvent.locationX / size.width));
+    const y = Math.max(0, Math.min(1, e.nativeEvent.locationY / size.height));
+    setCorners((prev: number[][]) => prev.map((c, i) => i === drag ? [x, y] : c));
+  };
+  const pts = corners.map((c: number[]) => `${c[0] * size.width},${c[1] * size.height}`).join(' ');
+  return (
+    <View>
+      <View
+        onLayout={e => setSize({width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height})}
+        onTouchMove={move} onTouchEnd={() => setDrag(-1)}
+        style={{width: '100%', aspectRatio: 0.78, borderRadius: 16, overflow: 'hidden', backgroundColor: '#111'}}>
+        <Image source={{uri}} style={{width: '100%', height: '100%'}} resizeMode="stretch" />
+        <Svg style={{position: 'absolute', width: '100%', height: '100%'}}>
+          <Polyline points={pts + ' ' + pts.split(' ')[0]} fill="rgba(11,155,126,0.14)" stroke={color} strokeWidth={2.5} />
+        </Svg>
+        {corners.map((c: number[], i: number) => (
+          <View key={i}
+            onTouchStart={() => setDrag(i)}
+            style={{position: 'absolute', left: c[0] * size.width - 22, top: c[1] * size.height - 22,
+              width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center'}}>
+            <View style={{width: 22, height: 22, borderRadius: 11, backgroundColor: color,
+              borderWidth: 3, borderColor: '#fff', elevation: 4}} />
+          </View>
+        ))}
+      </View>
+      {drag >= 0 ? (
+        <View style={{position: 'absolute', top: -8, alignSelf: 'center', width: 110, height: 110,
+          borderRadius: 55, overflow: 'hidden', borderWidth: 3, borderColor: color, backgroundColor: '#000', elevation: 8}}>
+          <Image source={{uri}} resizeMode="stretch"
+            style={{position: 'absolute', width: size.width * 2.4, height: size.height * 2.4,
+              left: -corners[drag][0] * size.width * 2.4 + 55, top: -corners[drag][1] * size.height * 2.4 + 55}} />
+          <View style={{position: 'absolute', left: 52, top: 52, width: 6, height: 6, borderRadius: 3, backgroundColor: color}} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export default function App() {
   const systemScheme = useColorScheme();
   // فصل كامل: لون الثيم شيء، ووضع فاتح/ليلي/حسب الجهاز شيء آخر.
@@ -280,7 +323,13 @@ export default function App() {
   const [barcodeResult, setBarcodeResult] = useState<any | null>(null);
   const [adjust, setAdjust] = useState({brightness: 0, contrast: 0, saturation: 0, sharpness: 25, temperature: 0});
   const [showAdjust, setShowAdjust] = useState(false);
-  const [cropInsets, setCropInsets] = useState({left: 0, top: 0, right: 0, bottom: 0});
+  const [corners, setCorners] = useState<number[][]>([[0.04,0.04],[0.96,0.04],[0.96,0.96],[0.04,0.96]]);
+  const [enhanceMode, setEnhanceMode] = useState('natural');
+  const [enhanceStrength, setEnhanceStrength] = useState(60);
+  const [enhancePreviewPath, setEnhancePreviewPath] = useState<string | null>(null);
+  const [showEnhance, setShowEnhance] = useState(false);
+  const [showBefore, setShowBefore] = useState(false);
+  const [undoStack, setUndoStack] = useState<{docId: string; idx: number; path: string}[]>([]);
   const [showCrop, setShowCrop] = useState(false);
   const [drawMode, setDrawMode] = useState<'signature' | 'drawing' | null>(null);
   const [strokes, setStrokes] = useState<number[][][]>([]);
@@ -1157,7 +1206,39 @@ export default function App() {
     const old = pages[idx];
     pages[idx] = stored[0];
     updateDoc(doc.id, {pages});
-    Native.deleteFile(old).catch(() => {});
+    // تراجع: نحتفظ بالصفحة السابقة بدل حذفها
+    setUndoStack(prev => [...prev.slice(-9), {docId: doc.id, idx, path: old}]);
+  };
+  const undoLastEdit = () => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last || !current || last.docId !== current.id) { showToast('لا يوجد تعديل للتراجع عنه'); return; }
+    const pages = [...current.pages];
+    const replaced = pages[last.idx];
+    pages[last.idx] = last.path;
+    updateDoc(current.id, {pages});
+    setUndoStack(prev => prev.slice(0, -1));
+    Native.deleteFile(replaced).catch(() => {});
+    showToast('تم التراجع');
+  };
+  const openCrop = async () => {
+    setShowCrop(true);
+    if (!current) return;
+    try {
+      const r = await Native.detectCorners(current.pages[pageIdx]);
+      const c = r?.corners;
+      if (Array.isArray(c) && c.length === 8) {
+        setCorners([[c[0],c[1]],[c[2],c[3]],[c[4],c[5]],[c[6],c[7]]]);
+        if (r.detected) showToast('تم كشف حواف المستند — عدّل الزوايا بدقة');
+      }
+    } catch (e) {}
+  };
+  const refreshEnhancePreview = async (mode: string, strength: number) => {
+    if (!current) return;
+    if (mode === 'original') { setEnhancePreviewPath(null); return; }
+    try {
+      const out: string = await Native.enhancePreview(current.pages[pageIdx], mode, strength / 100);
+      setEnhancePreviewPath(out);
+    } catch (e) {}
   };
 
   const renderEdit = () => {
@@ -1166,12 +1247,17 @@ export default function App() {
     const path = doc.pages[pageIdx];
     if (!path) return null;
     const applyFilter = async (f: Filter) => {
-      if (f === 'original') { showToast('الصفحة على أصلها المقصوص تلقائيًا'); return; }
+      const modeMap: Record<string, string> = {magic: 'natural', enhance: 'natural', document: 'document', bw: 'bw', gray: 'gray', photo: 'photo', vivid: 'photo', original: 'original'};
+      if (modeMap[f]) {
+        setEnhanceMode(modeMap[f]); setShowBefore(false); setShowEnhance(true);
+        refreshEnhancePreview(modeMap[f], enhanceStrength);
+        return;
+      }
       setBusy('جارٍ تطبيق الفلتر…');
       try {
         const out: string = await Native.applyFilter(path, f);
         await replacePage(doc, pageIdx, out);
-        showToast('تم تطبيق الفلتر');
+        showToast('تم تطبيق الفلتر — تقدر تتراجع');
       } catch (e: any) { Alert.alert('تعذر الفلتر', String(e?.message || e)); }
       finally { setBusy(''); }
     };
@@ -1233,7 +1319,9 @@ export default function App() {
           }} />
           <ToolBtn icon="share" label="مشاركة JPG" onPress={() => Native.shareFile(path, 'image/jpeg').catch(() => {})} />
           <ToolBtn icon="sliders" label="ضبط احترافي" onPress={() => setShowAdjust(true)} />
-          <ToolBtn icon="crop" label="قص يدوي" onPress={() => setShowCrop(true)} />
+          <ToolBtn icon="crop" label="قص الزوايا" onPress={openCrop} />
+          <ToolBtn icon="wand" label="تحسين بريميوم" onPress={() => { setShowEnhance(true); setShowBefore(false); refreshEnhancePreview(enhanceMode, enhanceStrength); }} />
+          <ToolBtn icon="rotateL" label="تراجع" onPress={undoLastEdit} />
           <ToolBtn icon="flip" label="قلب أفقي" onPress={async () => {
             const out: string = await Native.transformImage(path, 0, true, false, 0, 0, 0, 0);
             await replacePage(doc, pageIdx, out);
@@ -1542,33 +1630,91 @@ export default function App() {
 
       <Modal visible={showCrop && !!current} transparent animationType="slide" onRequestClose={() => setShowCrop(false)}>
         <View style={s.sheetBackdrop}>
-          <View style={s.sheet}>
+          <View style={[s.sheet, {maxHeight: '94%'}]}>
             <View style={s.sheetHandle} />
-            <Text style={s.sheetTitle}>قص يدوي دقيق</Text>
-            <Text style={[s.infoText, {marginBottom: 14}]}>النسب المئوية المقصوصة من كل جهة. القص الذكي التلقائي يظل متاحًا من زر المسح.</Text>
-            {([['left', 'من اليسار'], ['right', 'من اليمين'], ['top', 'من الأعلى'], ['bottom', 'من الأسفل']] as const).map(([key, label]) => (
-              <Slider key={key} label={label} value={cropInsets[key]} min={0} max={40}
-                color={t.primary} textColor={t.text} subColor={t.sub}
-                onChange={(v: number) => setCropInsets(prev => ({...prev, [key]: v}))} />
-            ))}
-            <View style={{flexDirection: 'row', gap: 9}}>
+            <Text style={s.sheetTitle}>قص الزوايا بدقة</Text>
+            <Text style={[s.infoText, {marginBottom: 12}]}>اسحب الزوايا الأربع على حواف المستند — يظهر مكبر أثناء السحب، وفيه هامش أمان حتى لا يُقص محتوى.</Text>
+            {current ? (
+              <CornerEditor uri={'file://' + current.pages[pageIdx]} corners={corners} setCorners={setCorners} color={t.primary} />
+            ) : null}
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={openCrop}>
+                <Text style={{color: t.text, fontWeight: '800'}}>كشف تلقائي</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setCorners([[0.02,0.02],[0.98,0.02],[0.98,0.98],[0.02,0.98]])}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إعادة</Text>
+              </Pressable>
+            </View>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 9}}>
               <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
                 if (!current) return;
-                setBusy('جارٍ القص…');
+                setBusy('جارٍ القص بتصحيح المنظور…');
                 try {
-                  const out: string = await Native.transformImage(
-                    current.pages[pageIdx], 0, false, false,
-                    cropInsets.left / 100, cropInsets.top / 100,
-                    cropInsets.right / 100, cropInsets.bottom / 100);
+                  const flat = corners.flat();
+                  const out: string = await Native.perspectiveCrop(current.pages[pageIdx], flat);
                   await replacePage(current, pageIdx, out);
-                  setShowCrop(false); setCropInsets({left: 0, top: 0, right: 0, bottom: 0});
-                  showToast('تم القص');
+                  setShowCrop(false);
+                  showToast('تم القص — تقدر تتراجع من زر تراجع');
                 } catch (e: any) { Alert.alert('تعذر القص', String(e?.message || e)); }
                 finally { setBusy(''); }
               }}>
                 <Icon name="crop" size={18} color="#fff" /><Text style={s.primaryBtnText}>تطبيق القص</Text>
               </Pressable>
               <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setShowCrop(false)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showEnhance && !!current} transparent animationType="slide" onRequestClose={() => setShowEnhance(false)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '94%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>تحسين بريميوم — معاينة قبل التطبيق</Text>
+            <Text style={[s.infoText, {marginBottom: 10}]}>الأصل محفوظ بدون تبوظ. جرّب الوضع والقوة، وقارن قبل/بعد، وبعد التطبيق تقدر تتراجع.</Text>
+            {current ? (
+              <View style={{borderRadius: 16, overflow: 'hidden', backgroundColor: '#111', aspectRatio: 0.95}}>
+                <Image
+                  source={{uri: 'file://' + (!showBefore && enhancePreviewPath ? enhancePreviewPath : current.pages[pageIdx])}}
+                  style={{width: '100%', height: '100%'}} resizeMode="contain" />
+                <View style={{position: 'absolute', top: 10, start: 10, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5}}>
+                  <Text style={{color: '#fff', fontWeight: '800', fontSize: 12}}>{showBefore || !enhancePreviewPath ? 'قبل — الأصل' : 'بعد — المعاينة'}</Text>
+                </View>
+              </View>
+            ) : null}
+            <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
+              {[['original','أصلي'],['natural','طبيعي'],['document','مستند'],['bw','أبيض وأسود'],['photo','صورة']].map(([key,label]) => (
+                <Chip key={key} label={label} active={enhanceMode === key}
+                  onPress={() => { setEnhanceMode(key); setShowBefore(false); refreshEnhancePreview(key, enhanceStrength); }} />
+              ))}
+              <Chip label={showBefore ? 'عرض بعد' : 'مقارنة: قبل'} active={showBefore} onPress={() => setShowBefore(v => !v)} />
+            </View>
+            <View style={{marginTop: 12}}>
+              <Slider label="قوة التحسين" value={enhanceStrength} min={0} max={100}
+                color={t.primary} textColor={t.text} subColor={t.sub}
+                onChange={(v: number) => setEnhanceStrength(v)} />
+            </View>
+            <Pressable style={[s.ghostBtn, {marginBottom: 9}]} onPress={() => refreshEnhancePreview(enhanceMode, enhanceStrength)}>
+              <Text style={{color: t.text, fontWeight: '800'}}>تحديث المعاينة بالقوة المختارة</Text>
+            </Pressable>
+            <View style={{flexDirection: 'row', gap: 9}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                if (!current) return;
+                if (enhanceMode === 'original') { setShowEnhance(false); showToast('الصفحة على أصلها'); return; }
+                setBusy('جارٍ تطبيق التحسين…');
+                try {
+                  const out: string = await Native.enhancePreview(current.pages[pageIdx], enhanceMode, enhanceStrength / 100);
+                  await replacePage(current, pageIdx, out);
+                  setShowEnhance(false);
+                  showToast('تم التحسين — تقدر تتراجع');
+                } catch (e: any) { Alert.alert('تعذر التحسين', String(e?.message || e)); }
+                finally { setBusy(''); }
+              }}>
+                <Icon name="check" size={18} color="#fff" /><Text style={s.primaryBtnText}>تطبيق</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setShowEnhance(false)}>
                 <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
               </Pressable>
             </View>
