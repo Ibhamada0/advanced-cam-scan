@@ -85,7 +85,8 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun scanDocumentWithOptions(mode: String, pageLimit: Double, promise: Promise) {
         val limit = when (mode.lowercase(Locale.US)) {
-            "id" -> 2
+            "id" -> min(2, max(1, pageLimit.toInt()))
+            "passport" -> 1
             "book" -> min(100, max(2, pageLimit.toInt()))
             else -> min(100, max(1, pageLimit.toInt()))
         }
@@ -1040,6 +1041,28 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                     paths.getString(i)?.let { bitmaps.add(loadBitmap(it, 3200)) }
                 }
                 if (bitmaps.isEmpty()) throw IllegalArgumentException("لا توجد صور")
+                if (layout == "idcard") {
+                    // صفحة A4 أنيقة: وجه البطاقة أعلى والظهر أسفل مع هوامش وظل خفيف
+                    val pageW = 1654; val pageH = 2339
+                    val out = Bitmap.createBitmap(pageW, pageH, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(out)
+                    canvas.drawColor(Color.WHITE)
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
+                    val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(38, 0, 0, 0) }
+                    val margin = 150f
+                    val slotH = (pageH - margin * 2) / bitmaps.size
+                    bitmaps.forEachIndexed { i, bmp ->
+                        val maxW = pageW - margin * 2
+                        val scale = min(maxW / bmp.width, (slotH - 90f) / bmp.height)
+                        val w = bmp.width * scale; val h = bmp.height * scale
+                        val left = (pageW - w) / 2f
+                        val top = margin + i * slotH + (slotH - h) / 2f
+                        canvas.drawRoundRect(RectF(left + 6f, top + 10f, left + w + 6f, top + h + 10f), 36f, 36f, shadow)
+                        canvas.drawBitmap(bmp, null, RectF(left, top, left + w, top + h), paint)
+                    }
+                    promise.resolve(saveBitmap(out, "idcard"))
+                    return@Thread
+                }
                 val horizontal = layout == "horizontal"
                 val targetW = if (horizontal) bitmaps.sumOf { it.width } else bitmaps.maxOf { it.width }
                 val targetH = if (horizontal) bitmaps.maxOf { it.height } else bitmaps.sumOf { it.height }
@@ -1066,6 +1089,26 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 }
                 promise.resolve(saveBitmap(out, "combined"))
             } catch (e: Exception) { promise.reject("COMBINE_FAILED", e.message, e) }
+        }.start()
+    }
+
+    @ReactMethod
+    fun padToAspect(path: String, aspect: Double, promise: Promise) {
+        Thread {
+            try {
+                val src = loadBitmap(path, 3600)
+                val targetAspect = aspect.toFloat().coerceIn(0.3f, 3.5f)
+                val srcAspect = src.width.toFloat() / src.height
+                val outW: Int; val outH: Int
+                if (srcAspect > targetAspect) { outW = src.width; outH = (src.width / targetAspect).toInt() }
+                else { outH = src.height; outW = (src.height * targetAspect).toInt() }
+                val out = Bitmap.createBitmap(max(1, outW), max(1, outH), Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                canvas.drawColor(Color.WHITE)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
+                canvas.drawBitmap(src, ((outW - src.width) / 2).toFloat(), ((outH - src.height) / 2).toFloat(), paint)
+                promise.resolve(saveBitmap(out, "passport"))
+            } catch (e: Exception) { promise.reject("PAD_FAILED", e.message, e) }
         }.start()
     }
 
