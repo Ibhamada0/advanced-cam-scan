@@ -260,8 +260,8 @@ export default function App() {
   const [renameText, setRenameText] = useState('');
   const [newFolder, setNewFolder] = useState('');
   const [ocrText, setOcrText] = useState<string | null>(null);
-  const [autoEnhance, setAutoEnhance] = useState(true);
-  const [autoEnhanceScanned, setAutoEnhanceScanned] = useState(true);
+  const [autoEnhance, setAutoEnhance] = useState(false);
+  const [autoEnhanceScanned, setAutoEnhanceScanned] = useState(false);
   const [defaultPageSize, setDefaultPageSize] = useState('A4');
   const [pdfQuality, setPdfQuality] = useState('high');
   const [defaultWatermark, setDefaultWatermark] = useState('');
@@ -350,8 +350,16 @@ export default function App() {
           setFolders(s.folders?.length ? s.folders : DEFAULT_FOLDERS);
           setThemeChoice(s.themeChoice || (s.darkMode ? 'dark' : 'system'));
           setOcrLang(s.ocrLang || 'ara');
-          setAutoEnhance(s.autoEnhance !== false);
-          setAutoEnhanceScanned(s.autoEnhanceScanned !== false);
+          // v2.3 quality fix: aggressive auto-enhance was destroying scans.
+          // Force it OFF once for existing users; they can re-enable the new
+          // gentle version manually in Settings.
+          if (s.qualityFixV23) {
+            setAutoEnhance(s.autoEnhance === true);
+            setAutoEnhanceScanned(s.autoEnhanceScanned === true);
+          } else {
+            setAutoEnhance(false);
+            setAutoEnhanceScanned(false);
+          }
           setDefaultPageSize(s.defaultPageSize || 'A4');
           setPdfQuality(s.pdfQuality || 'high');
           setDefaultWatermark(s.defaultWatermark || '');
@@ -363,7 +371,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, themeChoice, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash})).catch(() => {});
+    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, themeChoice, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash, qualityFixV23: true})).catch(() => {});
   }, [docs, folders, themeChoice, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
 
   useEffect(() => {
@@ -383,7 +391,7 @@ export default function App() {
   const enhanceAll = useCallback(async (paths: string[]) => {
     const out: string[] = [];
     for (const p of paths) {
-      try { out.push(await Native.autoEnhance(p, 1)); } catch (e) { try { out.push(await Native.applyFilter(p, 'magic')); } catch (_) { out.push(p); } }
+      try { out.push(await Native.autoEnhance(p, 0.7)); } catch (e) { try { out.push(await Native.applyFilter(p, 'magic')); } catch (_) { out.push(p); } }
     }
     return out;
   }, []);
@@ -914,8 +922,8 @@ export default function App() {
           ))}
         </View>
       </View>
-      <SettingRow icon="wand" title="تحسين تلقائي ذكي" sub="إزالة الظل وتحسين الإضاءة للصور المستوردة" value={autoEnhance} onToggle={() => setAutoEnhance(v => !v)} />
-      <SettingRow icon="scan" title="تحسين المسح تلقائيًا" sub="تبييض خلفية وإزالة ظل وحدة بعد القص الذكي" value={autoEnhanceScanned} onToggle={() => setAutoEnhanceScanned(v => !v)} />
+      <SettingRow icon="wand" title="تحسين خفيف للصور المستوردة" sub="اختياري — الافتراضي حفظ الأصل كما هو بدون تعديل" value={autoEnhance} onToggle={() => setAutoEnhance(v => !v)} />
+      <SettingRow icon="scan" title="تحسين خفيف بعد المسح" sub="اختياري — الافتراضي حفظ المسح الأصلي بجودته الكاملة" value={autoEnhanceScanned} onToggle={() => setAutoEnhanceScanned(v => !v)} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>إعدادات التصدير الافتراضية</Text>
         <Text style={s.infoText}>مقاس الصفحة</Text>

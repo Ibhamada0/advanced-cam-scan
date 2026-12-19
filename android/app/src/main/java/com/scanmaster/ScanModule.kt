@@ -197,7 +197,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                             val count = min(renderer.pageCount, 100)
                             for (i in 0 until count) {
                                 renderer.openPage(i).use { page ->
-                                    val scale = 2200f / max(page.width, page.height)
+                                    val scale = 3000f / max(page.width, page.height)
                                     val bmp = Bitmap.createBitmap(
                                         max(1, (page.width * scale).toInt()),
                                         max(1, (page.height * scale).toInt()),
@@ -205,7 +205,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                                     bmp.eraseColor(Color.WHITE)
                                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                     val f = File(dir, "pdf_${System.currentTimeMillis()}_$i.jpg")
-                                    FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 94, it) }
+                                    FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 96, it) }
                                     bmp.recycle()
                                     out.pushString(f.absolutePath)
                                 }
@@ -217,10 +217,25 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 }
                 uris.forEachIndexed { i, uri ->
                     val f = File(dir, "img_${System.currentTimeMillis()}_$i.jpg")
-                    val bmp = decodeUriNormalized(uri)
-                    if (bmp != null) {
-                        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 94, it) }
-                        bmp.recycle()
+                    // Preserve the scanner/original JPEG bytes untouched whenever possible:
+                    // decoding + recompressing here was silently degrading every scan.
+                    val orientation = try {
+                        reactContext.contentResolver.openInputStream(uri)?.use { input ->
+                            ExifInterface(input).getAttributeInt(
+                                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                        } ?: ExifInterface.ORIENTATION_NORMAL
+                    } catch (e: Exception) { ExifInterface.ORIENTATION_NORMAL }
+                    if (orientation == ExifInterface.ORIENTATION_NORMAL ||
+                        orientation == ExifInterface.ORIENTATION_UNDEFINED) {
+                        reactContext.contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(f).use { input.copyTo(it) }
+                        }
+                    } else {
+                        val bmp = decodeUriNormalized(uri)
+                        if (bmp != null) {
+                            FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
+                            bmp.recycle()
+                        }
                     }
                     if (f.exists() && f.length() > 0) out.pushString(f.absolutePath)
                 }
@@ -360,7 +375,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         } catch (e: Exception) { bmp }
     }
 
-    private fun loadBitmap(path: String, maxDim: Int = 2600): Bitmap {
+    private fun loadBitmap(path: String, maxDim: Int = 4200): Bitmap {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, opts)
         var sample = 1
@@ -380,7 +395,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     private fun saveBitmap(bmp: Bitmap, prefix: String): String {
         val dir = File(reactContext.cacheDir, "processed").apply { mkdirs() }
         val f = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
-        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 96, it) }
         return f.absolutePath
     }
 
@@ -442,10 +457,8 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
 
     /** Shadow removal: divide by an estimated background (downscaled + smoothed). */
     private fun magicColor(srcIn: Bitmap): Bitmap {
-        val src = if (max(srcIn.width, srcIn.height) > 1800) {
-            val s = 1800f / max(srcIn.width, srcIn.height)
-            Bitmap.createScaledBitmap(srcIn, (srcIn.width * s).toInt(), (srcIn.height * s).toInt(), true)
-        } else srcIn
+        // Keep full scanner resolution; downscaling here destroyed text detail.
+        val src = srcIn
         val w = src.width; val h = src.height
         val small = Bitmap.createScaledBitmap(src, max(8, w / 24), max(8, h / 24), true)
         val bg = Bitmap.createScaledBitmap(small, w, h, true)
@@ -454,8 +467,8 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         val out = IntArray(w * h)
         for (i in px.indices) {
             fun norm(v: Int, b: Int): Int {
-                val r = (v * 255f / max(b, 40)).toInt()
-                return min(255, max(0, ((r - 128) * 1.18f + 140).toInt()))
+                val r = (v * 255f / max(b, 70)).toInt()
+                return min(255, max(0, ((r - 128) * 1.04f + 133).toInt()))
             }
             out[i] = Color.rgb(
                 norm(Color.red(px[i]), Color.red(bgPx[i])),
@@ -473,13 +486,13 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             try {
                 val src = loadBitmap(path)
                 val result = when (filter) {
-                    "enhance" -> matrixFilter(src, contrastMatrix(1.28f, 14f, 0.85f))
-                    "gray" -> matrixFilter(src, contrastMatrix(1.18f, 8f, 0f))
+                    "enhance" -> matrixFilter(src, contrastMatrix(1.12f, 6f, 0.97f))
+                    "gray" -> matrixFilter(src, contrastMatrix(1.08f, 4f, 0f))
                     "bw" -> adaptiveThreshold(src)
-                    "magic" -> sharpenBitmap(magicColor(src), 0.55f)
-                    "document" -> matrixFilter(magicColor(src), contrastMatrix(1.34f, 18f, 0.25f))
-                    "photo" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.14f, 6f, 1.22f)), 0.45f)
-                    "vivid" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.22f, 4f, 1.55f)), 0.5f)
+                    "magic" -> sharpenBitmap(blendBitmap(src, magicColor(src), 0.55f), 0.28f)
+                    "document" -> matrixFilter(blendBitmap(src, magicColor(src), 0.7f), contrastMatrix(1.15f, 8f, 0.6f))
+                    "photo" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.06f, 3f, 1.1f)), 0.25f)
+                    "vivid" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.12f, 2f, 1.32f)), 0.3f)
                     "warm" -> temperatureFilter(src, 18f)
                     "cool" -> temperatureFilter(src, -18f)
                     "sepia" -> sepiaFilter(src)
@@ -511,7 +524,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 val doc = PdfDocument()
                 val pageW = 595; val pageH = 842; val margin = 24f
                 for (i in 0 until paths.size()) {
-                    val bmp = loadBitmap(paths.getString(i) ?: continue, 2200)
+                    val bmp = loadBitmap(paths.getString(i) ?: continue, 3200)
                     val info = PdfDocument.PageInfo.Builder(pageW, pageH, i + 1).create()
                     val page = doc.startPage(info)
                     page.canvas.drawColor(Color.WHITE)
@@ -567,7 +580,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                     ?: throw IllegalStateException("تعذر الحفظ في المعرض")
                 reactContext.contentResolver.openOutputStream(uri)?.use {
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 97, it)
                 }
                 promise.resolve(true)
             } catch (e: Exception) { promise.reject("GALLERY_FAILED", e.message, e) }
@@ -712,11 +725,24 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         return matrixFilter(src, cm)
     }
 
+    /** Blend enhanced over original so colors/text are never destroyed. */
+    private fun blendBitmap(base: Bitmap, over: Bitmap, alpha: Float): Bitmap {
+        if (base.width != over.width || base.height != over.height) return over
+        val out = base.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val paint = Paint().apply { this.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt() }
+        canvas.drawBitmap(over, 0f, 0f, paint)
+        return out
+    }
+
     private fun autoEnhanceBitmap(src: Bitmap, strength: Float): Bitmap {
-        val s = min(1.5f, max(0f, strength))
-        var out = magicColor(src)
-        out = matrixFilter(out, contrastMatrix(1f + 0.22f * s, 10f * s, 1f - 0.18f * s))
-        out = sharpenBitmap(out, 0.65f * s)
+        // Gentle, safe enhancement: partial shadow removal blended with the
+        // original, mild contrast, light sharpening. The previous full-strength
+        // pipeline washed out text, colors, stamps and signatures.
+        val s = min(1f, max(0f, strength))
+        var out = blendBitmap(src, magicColor(src), 0.45f * s)
+        out = matrixFilter(out, contrastMatrix(1f + 0.08f * s, 4f * s, 1f - 0.04f * s))
+        out = sharpenBitmap(out, 0.25f * s)
         return out
     }
 
@@ -724,7 +750,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     fun autoEnhance(path: String, strength: Double, promise: Promise) {
         Thread {
             try {
-                val src = loadBitmap(path, 3000)
+                val src = loadBitmap(path, 4200)
                 promise.resolve(saveBitmap(autoEnhanceBitmap(src, strength.toFloat()), "smart"))
             } catch (e: Exception) { promise.reject("ENHANCE_FAILED", e.message, e) }
         }.start()
@@ -737,7 +763,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     ) {
         Thread {
             try {
-                val src = loadBitmap(path, 3000)
+                val src = loadBitmap(path, 4200)
                 val c = 1f + (contrast.toFloat().coerceIn(-100f, 100f) / 100f)
                 val sat = 1f + (saturation.toFloat().coerceIn(-100f, 100f) / 100f)
                 var out = matrixFilter(src, contrastMatrix(c, brightness.toFloat() * 1.2f, max(0f, sat)))
@@ -867,7 +893,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             try {
                 val bitmaps = mutableListOf<Bitmap>()
                 for (i in 0 until paths.size()) {
-                    paths.getString(i)?.let { bitmaps.add(loadBitmap(it, 2200)) }
+                    paths.getString(i)?.let { bitmaps.add(loadBitmap(it, 3200)) }
                 }
                 if (bitmaps.isEmpty()) throw IllegalArgumentException("لا توجد صور")
                 val horizontal = layout == "horizontal"
