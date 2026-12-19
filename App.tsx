@@ -125,6 +125,7 @@ function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; siz
     id: (<><Rect x="3" y="5" width="18" height="14" rx="2" /><Circle cx="8" cy="11" r="2" /><Path d="M5.5 17c.6-1.7 4.4-1.7 5 0M14 9h4M14 13h4" /></>),
     book: (<Path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14" />),
     barcode: (<Path d="M4 5v14M8 5v14M11 5v14M15 5v14M18 5v14M21 5v14" />),
+    passport: (<><Rect x="5" y="3" width="14" height="18" rx="2" /><Circle cx="12" cy="10" r="3" /><Path d="M8.5 17h7" /></>),
     lock: (<><Rect x="5" y="10" width="14" height="10" rx="2" /><Path d="M8 10V7a4 4 0 0 1 8 0v3" /></>),
     merge: (<Path d="M7 4v6a4 4 0 0 0 4 4h6M14 10l4 4-4 4M7 20v-4" />),
     split: (<Path d="M12 3v18M5 7l-2 3 2 3M19 7l2 3-2 3" />),
@@ -340,6 +341,9 @@ export default function App() {
   const [exportOrientation, setExportOrientation] = useState('auto');
   const [docxImages, setDocxImages] = useState(true);
   const [barcodeResult, setBarcodeResult] = useState<any | null>(null);
+  const [scanSheet, setScanSheet] = useState(false);
+  const [scanModeSel, setScanModeSel] = useState('document');
+  const [idFlow, setIdFlow] = useState<{step: number; front: string | null; back: string | null} | null>(null);
   const [adjust, setAdjust] = useState({brightness: 0, contrast: 0, saturation: 0, sharpness: 25, temperature: 0});
   const [showAdjust, setShowAdjust] = useState(false);
   const [corners, setCorners] = useState<number[][]>([[0.04,0.04],[0.96,0.04],[0.96,0.96],[0.04,0.96]]);
@@ -548,8 +552,12 @@ export default function App() {
 
   const processModePaths = useCallback(async (paths: string[], mode: string) => {
     if (mode === 'id' && paths.length > 1) {
-      const combined: string = await Native.combineImages(paths.slice(0, 2), 'vertical');
+      const combined: string = await Native.combineImages(paths.slice(0, 2), 'idcard');
       return [combined];
+    }
+    if (mode === 'passport' && paths.length) {
+      // صفحة جواز سفر 125×88 مم — حشو أبيض أنيق حول القص التلقائي
+      try { return [await Native.padToAspect(paths[0], 125 / 88)]; } catch (e) { return paths; }
     }
     if (mode === 'book') {
       const out: string[] = [];
@@ -565,7 +573,7 @@ export default function App() {
 
   const doScanMode = useCallback(async (mode: string, appendTo?: Doc) => {
     try {
-      const limit = mode === 'id' ? 2 : 100;
+      const limit = mode === 'id' ? 2 : mode === 'passport' ? 1 : 100;
       const raw: string[] = Native.scanDocumentWithOptions
         ? await Native.scanDocumentWithOptions(mode, limit)
         : await Native.scanDocument();
@@ -580,6 +588,27 @@ export default function App() {
         [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
     }
   }, [appendPaths, createDocFromPaths, doImport, processModePaths]);
+
+  const scanOneSide = useCallback(async (): Promise<string | null> => {
+    try {
+      const raw: string[] = Native.scanDocumentWithOptions
+        ? await Native.scanDocumentWithOptions('id', 1)
+        : await Native.scanDocument();
+      return raw?.length ? raw[0] : null;
+    } catch (e) { return null; }
+  }, []);
+  const startIdFlow = useCallback(() => { setScanSheet(false); setIdFlow({step: 1, front: null, back: null}); }, []);
+  const saveIdFlow = useCallback(async () => {
+    if (!idFlow?.front) return;
+    setBusy('جارٍ ترتيب وجهي البطاقة في صفحة واحدة…');
+    try {
+      const parts = idFlow.back ? [idFlow.front, idFlow.back] : [idFlow.front];
+      const combined: string = parts.length > 1
+        ? await Native.combineImages(parts, 'idcard') : parts[0];
+      setIdFlow(null);
+      await createDocFromPaths([combined], false);
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر حفظ البطاقة', String(e?.message || e)); }
+  }, [idFlow, createDocFromPaths]);
 
   const doImportMode = useCallback(async (mode: string) => {
     try {
@@ -814,7 +843,8 @@ export default function App() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 9, paddingTop: 14}}>
           {[
             ['scan', 'مستند', () => doScanMode('document')],
-            ['id', 'بطاقة هوية', () => doScanMode('id')],
+            ['id', 'بطاقة هوية', () => startIdFlow()],
+            ['passport', 'جواز سفر', () => doScanMode('passport')],
             ['book', 'كتاب', () => doScanMode('book')],
             ['barcode', 'QR وباركود', () => doBarcode()],
             ['image', 'استيراد صور', () => doImport()],
@@ -1142,7 +1172,8 @@ export default function App() {
       </View>
       {[
         ['scan', 'مسح مستند ذكي', 'كشف حواف وقص منظور وتحسين تلقائي', () => doScanMode('document')],
-        ['id', 'بطاقة هوية', 'وجهان في صفحة واحدة مرتبة', () => doScanMode('id')],
+        ['id', 'بطاقة هوية', 'إرشاد وجه ثم ظهر، ومعاينة قبل الحفظ', () => startIdFlow()],
+        ['passport', 'جواز سفر', 'قص بمقاس صفحة جواز 125×88 مم', () => doScanMode('passport')],
         ['book', 'مسح كتاب', 'تقسيم الصفحتين المتقابلتين تلقائيًا', () => doScanMode('book')],
         ['barcode', 'QR وباركود', 'قراءة فورية مع نسخ ومشاركة', () => doBarcode()],
         ['image', 'استيراد صور', 'تحسين ذكي للصور من المعرض', () => doImport()],
@@ -1420,7 +1451,7 @@ export default function App() {
             <Icon name="image" size={22} color={t.primaryDark} />
           </Pressable>
           <Animated.View style={[s.fabWrap, {transform: [{scale: fabScale}]}]}>
-            <Pressable style={s.fab} onPress={() => doScanMode('document')}>
+            <Pressable style={s.fab} onPress={() => setScanSheet(true)}>
               <GradientBg from={t.primary} to={t.primaryDark} />
               <Icon name="scan" size={31} color="#fff" sw={2.1} />
             </Pressable>
@@ -1435,6 +1466,136 @@ export default function App() {
         {tabBtn('tools', 'wand', 'أدوات')}
         {tabBtn('settings', 'settings', 'الإعدادات')}
       </View>
+
+      <Modal visible={scanSheet} transparent animationType="slide" onRequestClose={() => setScanSheet(false)}>
+        <Pressable style={s.sheetBackdrop} onPress={() => setScanSheet(false)}>
+          <Pressable style={s.sheet} onPress={() => {}}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>نوع المسح</Text>
+            <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 9}}>
+              {[
+                ['document', 'scan', 'مستند'], ['id', 'id', 'بطاقة هوية'],
+                ['passport', 'passport', 'جواز سفر'], ['book', 'book', 'كتاب'],
+                ['qr', 'barcode', 'QR وباركود'],
+              ].map(([key, icon, label]: any) => {
+                const active = scanModeSel === key;
+                return (
+                  <Pressable key={key} onPress={() => setScanModeSel(key)} style={{
+                    flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 15,
+                    paddingVertical: 11, borderRadius: 999, borderWidth: active ? 2 : 1,
+                    borderColor: active ? t.primary : t.line,
+                    backgroundColor: active ? t.soft : t.card,
+                  }}>
+                    <Icon name={icon} size={18} color={active ? t.primaryDark : t.sub} />
+                    <Text style={{color: active ? t.primaryDark : t.text, fontWeight: '800', fontSize: 13.5}}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View style={[s.infoCard, {marginTop: 16, marginBottom: 0}]}>
+              <Text style={s.infoText}>
+                {scanModeSel === 'id' ? 'سنرشدك خطوة بخطوة: صوّر وجه البطاقة أولًا ثم ظهرها، مع قص تلقائي بمقاس بطاقة ومعاينة قبل الحفظ وإعادة تصوير أي وجه.'
+                  : scanModeSel === 'passport' ? 'افتح جواز السفر على صفحة البيانات وضعها مستوية بدون انعكاس ضوء، وسيُقص تلقائيًا بمقاس صفحة جواز 125×88 مم.'
+                  : scanModeSel === 'book' ? 'افتح الكتاب على صفحتين متقابلتين وسيتم تقسيمهما تلقائيًا، الصفحة اليمنى أولًا.'
+                  : scanModeSel === 'qr' ? 'وجّه الكاميرا نحو رمز QR أو الباركود وستتم قراءته فورًا.'
+                  : 'ضع المستند على سطح مستوٍ وسيتعرف التطبيق على حوافه ويقصه ويصحح المنظور تلقائيًا، مع مسح متتابع لصفحات متعددة.'}
+              </Text>
+            </View>
+            <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={() => {
+              setScanSheet(false);
+              if (scanModeSel === 'id') startIdFlow();
+              else if (scanModeSel === 'qr') doBarcode();
+              else doScanMode(scanModeSel);
+            }}>
+              <Icon name="scan" size={20} color="#fff" />
+              <Text style={s.primaryBtnText}>ابدأ المسح</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={!!idFlow} transparent animationType="slide" onRequestClose={() => setIdFlow(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>مسح بطاقة هوية</Text>
+            <View style={{flexDirection: 'row', gap: 8, marginBottom: 14}}>
+              {[1, 2, 3].map(n => (
+                <View key={n} style={{flex: 1, height: 5, borderRadius: 3,
+                  backgroundColor: (idFlow?.step || 1) >= n ? t.primary : t.line}} />
+              ))}
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {idFlow?.step === 1 && (<>
+                <Text style={s.infoTitle}>الخطوة 1: وجه البطاقة</Text>
+                <Text style={s.infoText}>ضع البطاقة على سطح داكن مستوٍ، وتجنب انعكاس الضوء على الصورة والبيانات. سيتم القص تلقائيًا بمقاس بطاقة.</Text>
+                {idFlow.front ? (
+                  <Image source={{uri: 'file://' + idFlow.front}} style={{width: '100%', height: 210, borderRadius: 18, marginTop: 14, backgroundColor: t.chip}} resizeMode="contain" />
+                ) : null}
+                <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={async () => {
+                  const pth = await scanOneSide();
+                  if (pth) setIdFlow(f => f ? {...f, front: pth} : f);
+                }}>
+                  <Icon name="camera" size={20} color="#fff" />
+                  <Text style={s.primaryBtnText}>{idFlow.front ? 'إعادة تصوير الوجه' : 'تصوير وجه البطاقة'}</Text>
+                </Pressable>
+                {idFlow.front ? (
+                  <Pressable style={[s.ghostBtn, {marginTop: 10}]} onPress={() => setIdFlow(f => f ? {...f, step: 2} : f)}>
+                    <Text style={{color: t.primaryDark, fontWeight: '900'}}>التالي: ظهر البطاقة</Text>
+                  </Pressable>
+                ) : null}
+              </>)}
+              {idFlow?.step === 2 && (<>
+                <Text style={s.infoTitle}>الخطوة 2: ظهر البطاقة</Text>
+                <Text style={s.infoText}>اقلب البطاقة وصوّر الظهر بنفس الإضاءة، وسيتم القص تلقائيًا بمقاس بطاقة.</Text>
+                {idFlow.back ? (
+                  <Image source={{uri: 'file://' + idFlow.back}} style={{width: '100%', height: 210, borderRadius: 18, marginTop: 14, backgroundColor: t.chip}} resizeMode="contain" />
+                ) : null}
+                <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={async () => {
+                  const pth = await scanOneSide();
+                  if (pth) setIdFlow(f => f ? {...f, back: pth} : f);
+                }}>
+                  <Icon name="camera" size={20} color="#fff" />
+                  <Text style={s.primaryBtnText}>{idFlow.back ? 'إعادة تصوير الظهر' : 'تصوير ظهر البطاقة'}</Text>
+                </Pressable>
+                <View style={{flexDirection: 'row', gap: 10, marginTop: 10}}>
+                  <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setIdFlow(f => f ? {...f, step: 1} : f)}>
+                    <Text style={{color: t.text, fontWeight: '800'}}>رجوع للوجه</Text>
+                  </Pressable>
+                  <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setIdFlow(f => f ? {...f, step: 3} : f)}>
+                    <Text style={{color: t.primaryDark, fontWeight: '900'}}>{idFlow.back ? 'معاينة وحفظ' : 'تخطي الظهر'}</Text>
+                  </Pressable>
+                </View>
+              </>)}
+              {idFlow?.step === 3 && (<>
+                <Text style={s.infoTitle}>معاينة قبل الحفظ</Text>
+                <Text style={s.infoText}>سيتم ترتيب الوجهين في صفحة واحدة أنيقة بمقاس A4.</Text>
+                {idFlow.front ? (
+                  <Image source={{uri: 'file://' + idFlow.front}} style={{width: '100%', height: 190, borderRadius: 18, marginTop: 14, backgroundColor: t.chip}} resizeMode="contain" />
+                ) : null}
+                {idFlow.back ? (
+                  <Image source={{uri: 'file://' + idFlow.back}} style={{width: '100%', height: 190, borderRadius: 18, marginTop: 12, backgroundColor: t.chip}} resizeMode="contain" />
+                ) : null}
+                <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={saveIdFlow}>
+                  <Icon name="check" size={20} color="#fff" />
+                  <Text style={s.primaryBtnText}>حفظ كمستند</Text>
+                </Pressable>
+                <View style={{flexDirection: 'row', gap: 10, marginTop: 10}}>
+                  <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setIdFlow(f => f ? {...f, step: 1} : f)}>
+                    <Text style={{color: t.text, fontWeight: '800'}}>إعادة الوجه</Text>
+                  </Pressable>
+                  <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setIdFlow(f => f ? {...f, step: 2} : f)}>
+                    <Text style={{color: t.text, fontWeight: '800'}}>إعادة الظهر</Text>
+                  </Pressable>
+                </View>
+              </>)}
+              <Pressable style={{alignItems: 'center', paddingVertical: 14}} onPress={() => setIdFlow(null)}>
+                <Text style={{color: t.danger, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {busy ? (
         <View style={s.busyOverlay}>
