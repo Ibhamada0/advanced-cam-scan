@@ -338,6 +338,7 @@ export default function App() {
   const [pdfQuality, setPdfQuality] = useState('high');
   const [defaultWatermark, setDefaultWatermark] = useState('');
   const [pinHash, setPinHash] = useState('');
+  const [hydrated, setHydrated] = useState(false);
   const [locked, setLocked] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -459,12 +460,14 @@ export default function App() {
           setLocked(!!s.pinHash);
         }
       } catch (e) {}
+      setHydrated(true);
     })();
   }, []);
 
   useEffect(() => {
+    if (!hydrated) return;
     AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, colorTheme, appearance, themeChoice: colorTheme, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash, qualityFixV23: true})).catch(() => {});
-  }, [docs, folders, colorTheme, appearance, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
+  }, [hydrated, docs, folders, colorTheme, appearance, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
 
   useEffect(() => {
     fade.setValue(0);
@@ -554,7 +557,7 @@ export default function App() {
       setBusy('');
       await Native.shareFile(pdf, 'application/pdf');
     } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء PDF', String(e?.message || e)); }
-  }, []);
+  }, [defaultPageSize, pdfQuality, defaultWatermark]);
 
 
   const processModePaths = useCallback(async (paths: string[], mode: string) => {
@@ -700,7 +703,7 @@ export default function App() {
     pages.splice(target, 0, item);
     updateDoc(doc.id, {pages});
     setPageIdx(target);
-  }, [updateDoc]);
+  }, []);
 
   const getOcrBundle = useCallback(async (doc: Doc) => {
     setBusy('جارٍ استخراج نص كل الصفحات…');
