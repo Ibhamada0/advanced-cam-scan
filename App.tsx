@@ -5,7 +5,7 @@ import {
   Text as RNText, TextInput as RNTextInput, useColorScheme, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Svg, {Circle, Path, Polyline, Rect} from 'react-native-svg';
+import Svg, {Circle, Defs, LinearGradient, Path, Polyline, Rect, Stop} from 'react-native-svg';
 
 I18nManager.allowRTL(true);
 
@@ -37,7 +37,7 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.5';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -142,6 +142,25 @@ function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; siz
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
       {p[name] || p.file}
+    </Svg>
+  );
+}
+
+// خلفية تدرّج أنيقة من ألوان الثيم مع دوائر زخرفية ناعمة
+function GradientBg({from, to, radius = 0}: {from: string; to: string; radius?: number}) {
+  return (
+    <Svg style={{position: 'absolute', top: 0, left: 0, right: 0, bottom: 0}} preserveAspectRatio="none" viewBox="0 0 100 100">
+      <Defs>
+        <LinearGradient id="acsGrad" x1="0" y1="0" x2="1" y2="1">
+          <Stop offset="0" stopColor={from} />
+          <Stop offset="1" stopColor={to} />
+        </LinearGradient>
+      </Defs>
+      <Rect x="0" y="0" width="100" height="100" rx={radius} fill="url(#acsGrad)" />
+      <Circle cx="92" cy="6" r="26" fill="#FFFFFF" opacity={0.10} />
+      <Circle cx="104" cy="26" r="18" fill="#FFFFFF" opacity={0.08} />
+      <Circle cx="4" cy="96" r="20" fill="#000000" opacity={0.10} />
+      <Circle cx="30" cy="-6" r="14" fill="#FFFFFF" opacity={0.07} />
     </Svg>
   );
 }
@@ -761,15 +780,26 @@ export default function App() {
 
   const renderHome = () => (
     <View style={{flex: 1}}>
-      <View style={s.header}>
+      <View style={s.hero}>
+        <GradientBg from={t.header} to={t.primaryDark} />
         <View style={s.headerRow}>
           <View style={{flex: 1}}>
-            <Text style={s.headerTitle}>Advanced Cam Scan</Text>
-            <Text style={s.headerSub}>{docs.length} مستند • {totalPages} صفحة</Text>
+            <Text style={s.heroGreeting}>أهلًا بك 👋</Text>
+            <Text style={s.heroTitle}>Advanced Cam Scan</Text>
+            <Text style={s.heroSub}>ماسحك الذكي — قص تلقائي وجودة بريميوم</Text>
           </View>
-          <Pressable style={s.headerIconBtn} onPress={() => setScreen('settings')}>
-            <Icon name="settings" size={21} color={t.text} />
-          </Pressable>
+          <View style={s.heroLogo}>
+            <Icon name="scan" size={30} color="#fff" sw={2.2} />
+          </View>
+        </View>
+        <View style={s.statsRow}>
+          <View style={s.stat}><Text style={s.statNum}>{docs.length}</Text><Text style={s.statLbl}>مستند</Text></View>
+          <View style={s.statDivider} />
+          <View style={s.stat}><Text style={s.statNum}>{totalPages}</Text><Text style={s.statLbl}>صفحة</Text></View>
+          <View style={s.statDivider} />
+          <View style={s.stat}><Text style={s.statNum}>{docs.filter(d => d.favorite).length}</Text><Text style={s.statLbl}>مفضلة</Text></View>
+          <View style={s.statDivider} />
+          <View style={s.stat}><Text style={s.statNum}>{folders.length - 1}</Text><Text style={s.statLbl}>مجلد</Text></View>
         </View>
         <View style={s.searchBox}>
           <Icon name="search" size={19} color={t.sub} />
@@ -790,13 +820,14 @@ export default function App() {
             ['image', 'استيراد صور', () => doImport()],
             ['file', 'استيراد PDF', () => doImportPdf()],
           ].map(([icon, label, action]: any) => (
-            <Pressable key={label} onPress={action} style={{
+            <Pressable key={label} onPress={action} style={({pressed}) => ({
               flexDirection: 'row', alignItems: 'center', gap: 7,
-              backgroundColor: t.soft, borderRadius: 999, borderWidth: 1, borderColor: t.line,
-              paddingHorizontal: 14, paddingVertical: 10,
-            }}>
-              <Icon name={icon} size={18} color={t.primaryDark} />
-              <Text style={{color: t.text, fontWeight: '800', fontSize: 13}}>{label}</Text>
+              backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 999,
+              borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)',
+              paddingHorizontal: 14, paddingVertical: 10, opacity: pressed ? 0.75 : 1,
+            })}>
+              <Icon name={icon} size={18} color="#fff" />
+              <Text style={{color: '#fff', fontWeight: '800', fontSize: 13}}>{label}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -885,8 +916,11 @@ export default function App() {
 
   const renderFolders = () => (
     <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
-      <Text style={s.screenTitle}>المجلدات</Text>
-      <Text style={s.screenSub}>نظّم مستنداتك حسب النوع</Text>
+      <View style={s.screenHero}>
+        <GradientBg from={t.header} to={t.primaryDark} />
+        <Text style={s.screenHeroTitle}>المجلدات</Text>
+        <Text style={s.screenHeroSub}>نظّم مستنداتك حسب النوع</Text>
+      </View>
       {folders.map(f => {
         const count = f === 'الكل' ? docs.length : docs.filter(d => d.folder === f).length;
         return (
@@ -936,8 +970,11 @@ export default function App() {
 
   const renderSettings = () => (
     <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
-      <Text style={s.screenTitle}>الإعدادات</Text>
-      <Text style={s.screenSub}>Advanced Cam Scan — نسخة محلية بدون حساب</Text>
+      <View style={s.screenHero}>
+        <GradientBg from={t.header} to={t.primaryDark} />
+        <Text style={s.screenHeroTitle}>الإعدادات</Text>
+        <Text style={s.screenHeroSub}>Advanced Cam Scan — نسخة محلية بدون حساب</Text>
+      </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>المظهر</Text>
         <Text style={s.infoText}>الوضع منفصل عن لون الثيم: تغيير اللون لا يفعّل الليلي أبدًا.</Text>
@@ -1049,9 +1086,11 @@ export default function App() {
     <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 18, paddingBottom: 130}}>
       <View style={{alignItems: 'center', paddingVertical: 24}}>
         <View style={{
-          width: 104, height: 104, borderRadius: 30, backgroundColor: t.header,
-          alignItems: 'center', justifyContent: 'center', elevation: 6,
+          width: 110, height: 110, borderRadius: 34, overflow: 'hidden',
+          alignItems: 'center', justifyContent: 'center', elevation: 8,
+          shadowColor: t.primaryDark, shadowOpacity: 0.4, shadowRadius: 16, shadowOffset: {width: 0, height: 8},
         }}>
+          <GradientBg from={t.primary} to={t.header} />
           <Icon name="scan" size={54} color="#fff" sw={2.2} />
           <Text style={{color: '#fff', fontSize: 19, fontWeight: '900', marginTop: 2}}>ACS</Text>
         </View>
@@ -1096,8 +1135,11 @@ export default function App() {
 
   const renderTools = () => (
     <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
-      <Text style={s.screenTitle}>أدوات ذكية</Text>
-      <Text style={s.screenSub}>اختر نوع المسح أو الاستيراد</Text>
+      <View style={s.screenHero}>
+        <GradientBg from={t.header} to={t.primaryDark} />
+        <Text style={s.screenHeroTitle}>أدوات ذكية</Text>
+        <Text style={s.screenHeroSub}>اختر نوع المسح أو الاستيراد</Text>
+      </View>
       {[
         ['scan', 'مسح مستند ذكي', 'كشف حواف وقص منظور وتحسين تلقائي', () => doScanMode('document')],
         ['id', 'بطاقة هوية', 'وجهان في صفحة واحدة مرتبة', () => doScanMode('id')],
@@ -1351,15 +1393,17 @@ export default function App() {
     const active = screen === key || (key === 'home' && (screen === 'doc' || screen === 'edit'));
     return (
       <Pressable style={s.tabBtn} onPress={() => setScreen(key)}>
-        <Icon name={icon} size={23} color={active ? t.primary : t.sub} sw={active ? 2.3 : 1.8} />
-        <Text style={[s.tabLabel, active && {color: t.primary, fontWeight: '800'}]}>{label}</Text>
+        <View style={[s.tabIconWrap, active && {backgroundColor: t.soft}]}>
+          <Icon name={icon} size={22} color={active ? t.primaryDark : t.sub} sw={active ? 2.3 : 1.8} />
+        </View>
+        <Text style={[s.tabLabel, active && {color: t.primaryDark, fontWeight: '800'}]}>{label}</Text>
       </Pressable>
     );
   };
 
   return (
     <View style={[s.root, {direction: 'rtl'}]}>
-      <StatusBar barStyle={darkMode ? 'light-content' : 'dark-content'} backgroundColor={t.card} />
+      <StatusBar barStyle={screen === 'home' || darkMode ? 'light-content' : 'dark-content'} backgroundColor={screen === 'home' ? t.header : t.bg} />
       <Animated.View style={{flex: 1, opacity: fade, transform: [{translateY: fade.interpolate({inputRange: [0, 1], outputRange: [10, 0]})}]}}>
         {screen === 'home' && renderHome()}
         {screen === 'folders' && renderFolders()}
@@ -1377,7 +1421,8 @@ export default function App() {
           </Pressable>
           <Animated.View style={[s.fabWrap, {transform: [{scale: fabScale}]}]}>
             <Pressable style={s.fab} onPress={() => doScanMode('document')}>
-              <Icon name="scan" size={30} color="#fff" sw={2.1} />
+              <GradientBg from={t.primary} to={t.primaryDark} />
+              <Icon name="scan" size={31} color="#fff" sw={2.1} />
             </Pressable>
           </Animated.View>
         </>
@@ -1799,89 +1844,97 @@ export default function App() {
 function styles(t: Theme) {
   return StyleSheet.create({
     root: {flex: 1, backgroundColor: t.bg, direction: 'rtl'},
-    header: {backgroundColor: t.card, paddingTop: 16, paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: t.line},
+    hero: {overflow: 'hidden', paddingTop: 20, paddingHorizontal: 18, paddingBottom: 18, borderBottomLeftRadius: 30, borderBottomRightRadius: 30, shadowColor: t.primaryDark, shadowOpacity: 0.35, shadowRadius: 18, shadowOffset: {width: 0, height: 8}, elevation: 8},
+    heroGreeting: {color: t.onHeader, fontSize: 13.5, fontWeight: '700', textAlign: 'right'},
+    heroTitle: {color: '#fff', fontSize: 24, fontWeight: '900', textAlign: 'right', marginTop: 2},
+    heroSub: {color: t.onHeader, fontSize: 12.5, marginTop: 3, textAlign: 'right'},
+    heroLogo: {width: 58, height: 58, borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)', alignItems: 'center', justifyContent: 'center'},
+    screenHero: {overflow: 'hidden', borderRadius: 26, paddingHorizontal: 20, paddingVertical: 20, marginBottom: 16, shadowColor: t.primaryDark, shadowOpacity: 0.3, shadowRadius: 14, shadowOffset: {width: 0, height: 6}, elevation: 6},
+    screenHeroTitle: {color: '#fff', fontSize: 25, fontWeight: '900', textAlign: 'right'},
+    screenHeroSub: {color: t.onHeader, fontSize: 13, marginTop: 4, textAlign: 'right'},
     headerRow: {flexDirection: 'row', alignItems: 'center'},
     headerTitle: {color: t.text, fontSize: 21, fontWeight: '900', textAlign: 'right'},
     headerSub: {color: t.sub, fontSize: 12.5, marginTop: 2, textAlign: 'right'},
     headerIconBtn: {width: 40, height: 40, borderRadius: 20, backgroundColor: t.chip, alignItems: 'center', justifyContent: 'center'},
-    searchBox: {flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: t.chip, borderRadius: 999, paddingHorizontal: 16, height: 46, marginTop: 14},
+    searchBox: {flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: t.card, borderRadius: 999, paddingHorizontal: 16, height: 50, marginTop: 16, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 5},
     searchInput: {flex: 1, color: t.text, fontSize: 15, textAlign: 'right', padding: 0},
-    statsRow: {flexDirection: 'row', alignItems: 'center', marginTop: 16, backgroundColor: 'rgba(255,255,255,0.10)', borderRadius: 16, paddingVertical: 10},
+    statsRow: {flexDirection: 'row', alignItems: 'center', marginTop: 18, backgroundColor: 'rgba(255,255,255,0.13)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)', borderRadius: 20, paddingVertical: 12},
     stat: {flex: 1, alignItems: 'center'},
     statNum: {color: '#fff', fontSize: 19, fontWeight: '900'},
     statLbl: {color: t.onHeader, fontSize: 12, marginTop: 1},
     statDivider: {width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.22)'},
     chipsBar: {flexGrow: 0, marginTop: 12},
     chipsContent: {paddingHorizontal: 14, gap: 8},
-    chip: {paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: t.chip, borderWidth: 1, borderColor: t.line},
+    chip: {paddingHorizontal: 17, paddingVertical: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 6, shadowOffset: {width: 0, height: 2}, elevation: 1},
     chipText: {color: t.text, fontSize: 13.5, fontWeight: '700', lineHeight: 19},
     toolbar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4},
     toolbarTitle: {color: t.text, fontSize: 16, fontWeight: '800'},
     iconBtn: {width: 40, height: 40, borderRadius: 13, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center'},
     empty: {flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36, paddingBottom: 90},
-    emptyTitle: {color: t.text, fontSize: 20, fontWeight: '900', marginTop: 14},
+    emptyTitle: {color: t.text, fontSize: 22, fontWeight: '900', marginTop: 16},
     emptySub: {color: t.sub, fontSize: 14, lineHeight: 22, textAlign: 'center', marginTop: 8},
-    primaryBtn: {flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: t.primary, borderRadius: 15, paddingHorizontal: 20, paddingVertical: 13, marginTop: 18},
+    primaryBtn: {flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: t.primary, borderRadius: 999, paddingHorizontal: 22, paddingVertical: 14, marginTop: 18, shadowColor: t.primaryDark, shadowOpacity: 0.35, shadowRadius: 12, shadowOffset: {width: 0, height: 6}, elevation: 5},
     primaryBtnSmall: {flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: t.primary, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12},
     primaryBtnText: {color: '#fff', fontSize: 15, fontWeight: '800'},
     ghostBtn: {alignItems: 'center', justifyContent: 'center', borderRadius: 15, paddingVertical: 13, backgroundColor: t.chip},
-    docCard: {flex: 1, backgroundColor: t.card, borderRadius: 19, padding: 10, marginBottom: 12, borderWidth: 1, borderColor: t.line, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 10, shadowOffset: {width: 0, height: 4}, elevation: 2},
-    docThumb: {width: '100%', height: (W - 40) / 2 * 1.18, borderRadius: 13, backgroundColor: t.chip},
+    docCard: {flex: 1, backgroundColor: t.card, borderRadius: 22, padding: 10, marginBottom: 14, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.10, shadowRadius: 16, shadowOffset: {width: 0, height: 7}, elevation: 4},
+    docThumb: {width: '100%', height: (W - 40) / 2 * 1.18, borderRadius: 16, backgroundColor: t.chip},
     pageBadge: {position: 'absolute', top: 18, left: 18, backgroundColor: 'rgba(8,31,27,0.78)', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4},
     pageBadgeText: {color: '#fff', fontSize: 11.5, fontWeight: '800'},
     favBadge: {position: 'absolute', top: 18, right: 18, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center'},
     docTitle: {color: t.text, fontSize: 15, fontWeight: '800', marginTop: 10, textAlign: 'right'},
     docMeta: {color: t.sub, fontSize: 12, lineHeight: 17, marginTop: 2, textAlign: 'right'},
-    docRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 14, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: t.line},
+    docRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 19, padding: 11, marginBottom: 10, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 3},
     docRowThumb: {width: 52, height: 66, borderRadius: 8, backgroundColor: t.chip, borderWidth: 1, borderColor: t.line},
     screenTitle: {color: t.text, fontSize: 24, fontWeight: '900', textAlign: 'right'},
     screenSub: {color: t.sub, fontSize: 13, marginTop: 3, marginBottom: 13, textAlign: 'right'},
-    folderRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 16, padding: 13, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    folderRow: {flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: t.card, borderRadius: 20, padding: 14, marginBottom: 11, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 3},
     folderName: {color: t.text, fontSize: 15.5, fontWeight: '800', textAlign: 'right'},
     addFolderBox: {flexDirection: 'row', gap: 10, marginTop: 8},
     addFolderInput: {flex: 1, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, borderRadius: 14, paddingHorizontal: 14, color: t.text, textAlign: 'right', height: 48},
-    settingRow: {flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: t.card, borderRadius: 16, padding: 13, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    settingRow: {flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: t.card, borderRadius: 20, padding: 14, marginBottom: 11, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 3},
     switchTrack: {direction: 'ltr', flexShrink: 0, width: 52, height: 31, borderRadius: 16, backgroundColor: t.chip, justifyContent: 'center', paddingHorizontal: 4, borderWidth: 1, borderColor: t.line},
     switchThumb: {width: 22, height: 22, borderRadius: 11, backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 4, elevation: 2},
-    infoCard: {backgroundColor: t.card, borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: t.line},
+    infoCard: {backgroundColor: t.card, borderRadius: 21, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 3},
     infoTitle: {color: t.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right'},
     infoText: {color: t.sub, fontSize: 13, lineHeight: 20, marginTop: 5, textAlign: 'right'},
     subHeader: {flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingTop: 14, paddingBottom: 8},
     subHeaderTitle: {color: t.text, fontSize: 18, fontWeight: '900', textAlign: 'right'},
-    pageCard: {flex: 1, backgroundColor: t.card, borderRadius: 17, padding: 8, marginBottom: 12, borderWidth: 1, borderColor: t.line},
+    pageCard: {flex: 1, backgroundColor: t.card, borderRadius: 20, padding: 8, marginBottom: 14, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.10, shadowRadius: 14, shadowOffset: {width: 0, height: 6}, elevation: 4},
     pageThumb: {width: '100%', height: (W - 40) / 2 * 1.25, borderRadius: 12, backgroundColor: t.chip},
     pageNum: {position: 'absolute', bottom: 16, left: 16, minWidth: 26, height: 26, borderRadius: 13, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7},
     pageNumText: {color: '#fff', fontSize: 12.5, fontWeight: '900'},
-    docActions: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line, paddingVertical: 10, paddingHorizontal: 6},
+    docActions: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-around', backgroundColor: t.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, borderTopColor: t.line, paddingVertical: 12, paddingHorizontal: 6, shadowColor: '#000', shadowOpacity: 0.10, shadowRadius: 14, shadowOffset: {width: 0, height: -4}, elevation: 8},
     toolBtn: {alignItems: 'center', width: W / 5 - 8, paddingVertical: 6},
-    toolIcon: {width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center'},
+    toolIcon: {width: 47, height: 47, borderRadius: 16, alignItems: 'center', justifyContent: 'center'},
     toolLabel: {color: t.text, fontSize: 12, fontWeight: '700', marginTop: 6},
-    editImageWrap: {flex: 1, marginHorizontal: 16, marginVertical: 8, borderRadius: 20, overflow: 'hidden', backgroundColor: t.card, borderWidth: 1, borderColor: t.line},
+    editImageWrap: {flex: 1, marginHorizontal: 16, marginVertical: 8, borderRadius: 24, overflow: 'hidden', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: {width: 0, height: 7}, elevation: 5},
     editImage: {flex: 1, width: '100%'},
     filterRow: {paddingHorizontal: 14, gap: 10, paddingVertical: 8},
     filterCard: {alignItems: 'center', width: 84},
     filterThumb: {width: 84, height: 84, borderRadius: 15, backgroundColor: t.chip, borderWidth: 2, borderColor: t.line},
     filterLabel: {color: t.text, fontSize: 13, fontWeight: '800', marginTop: 7},
     filterHint: {color: t.sub, fontSize: 11, marginTop: 1},
-    tabBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line, paddingTop: 7, paddingBottom: 10, paddingHorizontal: 6, elevation: 8},
+    tabBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, borderRadius: 27, marginHorizontal: 14, marginBottom: 12, paddingTop: 8, paddingBottom: 9, paddingHorizontal: 6, shadowColor: '#0B1F1A', shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: {width: 0, height: 8}, elevation: 10},
+    tabIconWrap: {width: 46, height: 30, borderRadius: 999, alignItems: 'center', justifyContent: 'center'},
     tabBtn: {alignItems: 'center', gap: 3, minWidth: 72},
     tabLabel: {color: t.sub, fontSize: 12},
-    fabWrap: {position: 'absolute', bottom: 44, alignSelf: 'center', zIndex: 20},
-    fab: {width: 66, height: 66, borderRadius: 33, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: t.bg, shadowColor: t.primaryDark, shadowOpacity: 0.45, shadowRadius: 14, shadowOffset: {width: 0, height: 7}, elevation: 9},
-    importFab: {position: 'absolute', bottom: 58, left: 22, width: 52, height: 52, borderRadius: 26, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', elevation: 5, zIndex: 19},
+    fabWrap: {position: 'absolute', bottom: 56, alignSelf: 'center', zIndex: 20},
+    fab: {width: 70, height: 70, borderRadius: 35, overflow: 'hidden', backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: t.card, shadowColor: t.primaryDark, shadowOpacity: 0.5, shadowRadius: 16, shadowOffset: {width: 0, height: 8}, elevation: 10},
+    importFab: {position: 'absolute', bottom: 70, left: 24, width: 52, height: 52, borderRadius: 18, backgroundColor: t.card, borderWidth: 1, borderColor: t.line, alignItems: 'center', justifyContent: 'center', shadowColor: '#0B1F1A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 6, zIndex: 19},
     busyOverlay: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', zIndex: 50},
     busyCard: {backgroundColor: t.card, borderRadius: 20, paddingHorizontal: 30, paddingVertical: 24, alignItems: 'center', gap: 14},
     busyText: {color: t.text, fontSize: 15, fontWeight: '800'},
     toast: {position: 'absolute', bottom: 132, alignSelf: 'center', backgroundColor: t.header, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11, zIndex: 60},
     toastText: {color: '#fff', fontSize: 13.5, fontWeight: '700'},
     sheetBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', justifyContent: 'flex-end'},
-    sheet: {backgroundColor: t.card, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: 30},
+    sheet: {backgroundColor: t.card, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 20, paddingBottom: 30},
     sheetHandle: {width: 44, height: 5, borderRadius: 3, backgroundColor: t.line, alignSelf: 'center', marginBottom: 14},
     sheetTitle: {color: t.text, fontSize: 17, fontWeight: '900', marginBottom: 10, textAlign: 'right'},
     sheetRow: {flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line},
     sheetRowText: {color: t.text, fontSize: 15, fontWeight: '700'},
     modalBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', padding: 22},
-    modalCard: {width: '100%', backgroundColor: t.card, borderRadius: 22, padding: 20},
+    modalCard: {width: '100%', backgroundColor: t.card, borderRadius: 26, padding: 20},
     modalTitle: {color: t.text, fontSize: 17, fontWeight: '900', textAlign: 'right'},
     modalInput: {backgroundColor: t.chip, borderRadius: 14, paddingHorizontal: 14, height: 52, color: t.text, fontSize: 15, textAlign: 'right', marginTop: 14},
     ocrText: {color: t.text, fontSize: 14.5, lineHeight: 24, textAlign: 'right'},
