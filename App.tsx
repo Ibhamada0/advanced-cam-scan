@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator, Alert, Animated, Dimensions, FlatList, I18nManager, Image,
-  Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text,
+  Linking, Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet, Text,
   TextInput, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -836,7 +836,7 @@ export default function App() {
         </View>
         <Text style={[s.infoText, {marginTop: 14}]}>علامة مائية افتراضية في PDF</Text>
         <TextInput value={defaultWatermark} onChangeText={setDefaultWatermark}
-          placeholder="مثال: نسخة إبراهيم" placeholderTextColor={t.sub} style={s.modalInput} />
+          placeholder="مثال: نسخة IBHAMADA" placeholderTextColor={t.sub} style={s.modalInput} />
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>قفل التطبيق برقم سري</Text>
@@ -859,7 +859,7 @@ export default function App() {
         <View style={[s.toolIcon, {backgroundColor: t.soft}]}><Icon name="info" size={21} color={t.primaryDark} /></View>
         <View style={{flex: 1}}>
           <Text style={s.folderName}>حول التطبيق</Text>
-          <Text style={s.docMeta}>Advanced Cam Scan • إبراهيم / Ibrahim</Text>
+          <Text style={s.docMeta}>Advanced Cam Scan • IBHAMADA</Text>
         </View>
         <Icon name="back" size={18} color={t.sub} />
       </Pressable>
@@ -894,8 +894,12 @@ export default function App() {
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>المطور</Text>
-        <Text style={[s.infoText, {fontSize: 18, color: t.text, fontWeight: '900'}]}>إبراهيم</Text>
-        <Text style={s.infoText}>Ibrahim</Text>
+        <Text style={[s.infoText, {fontSize: 18, color: t.text, fontWeight: '900'}]}>IBHAMADA</Text>
+        <Pressable onPress={() => Linking.openURL('https://github.com/Ibhamada0/advanced-cam-scan')}>
+          <Text style={[s.infoText, {color: t.primaryDark, fontWeight: '800', textDecorationLine: 'underline'}]}>
+            github.com/Ibhamada0/advanced-cam-scan
+          </Text>
+        </Pressable>
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>تحديثات التطبيق</Text>
