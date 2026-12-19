@@ -24,7 +24,7 @@ The app checks for updates automatically on launch, and you can also check manua
 - **OCR** — on-device text recognition in **Arabic** (Tesseract, bundled `ara` data, no internet) and English/Latin (ML Kit), with language picker (Arabic / English / Arabic+English), copy and smart naming. Arabic text exports to TXT and Word with proper RTL paragraphs.
 - **In-app updates** from GitHub Releases.
 - **Themes** — appearance (light / dark / follow device, light by default) is fully separate from color themes (emerald, royal blue, purple, orange, pink, gold, black): changing the color never switches dark mode on. Familiar scanner-style home screen with a prominent center scan button. Professional **Tajawal** Arabic font embedded in the app.
-- **Arabic RTL interface**, fully local storage.
+- **Brand-new premium interface (v2.5)** — gradient hero header with live stats, glass quick actions, soft-shadow cards, floating bottom bar with a prominent gradient scan button, and smooth transitions. Arabic RTL, Tajawal font, color themes fully separate from light/dark/system appearance, fully local storage.
 
 ## ⚠️ Known limits
 
@@ -82,7 +82,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 - **مكتبة مستندات**: بحث وفرز ومجلدات ومفضلة ودمج وتقسيم ونسخ وإعادة ترتيب وقفل برقم سري.
 - **مركز تصدير**: PDF بمقاسات وجودات مختلفة وطباعة، JPG وPNG وWEBP، نص TXT، **Word DOCX**، وZIP شامل.
 - **استخراج نص OCR عربي** على الجهاز بمحرك Tesseract بدون إنترنت، وإنجليزي بـ ML Kit، مع اختيار اللغة (عربي/إنجليزي/عربي+إنجليزي) وتصدير Word باتجاه RTL سليم.
-- **ثيمات كتير**: المظهر (فاتح/ليلي/حسب الجهاز، والافتراضي فاتح) منفصل تمامًا عن لون الثيم (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، أسود) — تغيير اللون لا يفعّل الليلي أبدًا، وواجهة رئيسية بأسلوب تطبيقات المسح المألوف وزر مسح بارز في المنتصف، وخط **Tajawal** العربي الاحترافي مضمّن داخل التطبيق.
+- **ثيمات كتير**: المظهر (فاتح/ليلي/حسب الجهاز، والافتراضي فاتح) منفصل تمامًا عن لون الثيم (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، أسود) — تغيير اللون لا يفعّل الليلي أبدًا، وواجهة جديدة كليًا من الإصدار 2.5: هيدر بتدرّج لوني وإحصائيات حية، أزرار مسح سريعة زجاجية، بطاقات بظلال ناعمة، شريط سفلي عائم وزر مسح متدرّج بارز في المنتصف، وخط **Tajawal** العربي الاحترافي مضمّن داخل التطبيق.
 - **تحديث من داخل التطبيق** من GitHub، وحفظ محلي كامل.
 
 ## ⚠️ حدود معروفة
