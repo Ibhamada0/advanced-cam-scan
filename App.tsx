@@ -37,7 +37,8 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const ScanCameraView: any = requireNativeComponent('ScanCameraView');
+// Scanner runs as a full native Activity (ScannerActivity) since v3.2:
+// the RN-embedded CameraX preview stayed black on the user's S23 Ultra.
 type CamPage = {path: string; originalPath: string; corners: number[]};
 const CAM_MODES = [
   ['document', 'scan', 'مستند', 'خلّي المستند كله جوه الإطار'],
@@ -46,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '3.1';
+const APP_VERSION = '3.2';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -854,9 +855,32 @@ export default function App() {
       }
     }
     camAppendRef.current = appendTo || null;
-    setCamMode(mode); setCamBatch(batch); setCamPages([]); setCamSel(0);
-    setCamReview(false); setTorch(false); setCamOpen(true);
-  }, [doImport]);
+    setCamMode(mode); setCamBatch(batch);
+    try {
+      const result = await Native.openScanner(mode, batch);
+      if (result?.qr) { setBarcodeResult({rawValue: result.qr, displayValue: result.qr}); return; }
+      const pages: CamPage[] = Array.isArray(result?.pages) ? result.pages : [];
+      if (!pages.length) return;
+      const finalMode = result?.mode || mode;
+      let paths = pages.map((pg: CamPage) => pg.path);
+      if (finalMode === 'book') {
+        const split: string[] = [];
+        for (const path of paths) {
+          const parts: string[] = await Native.splitImage(path, 'vertical');
+          split.push(parts[1], parts[0]);
+        }
+        paths = split;
+      } else if (finalMode === 'id' && paths.length > 1) {
+        paths = [await Native.combineImages(paths.slice(0, 2), 'idcard')];
+      } else if (finalMode === 'passport' && paths.length) {
+        try { paths = [await Native.padToAspect(paths[0], 125 / 88)]; } catch (e) {}
+      }
+      if (camAppendRef.current) await appendPaths(camAppendRef.current, paths, false);
+      else await createDocFromPaths(paths, false);
+    } catch (e: any) {
+      Alert.alert('تعذر فتح الكاميرا', String(e?.message || e));
+    }
+  }, [appendPaths, createDocFromPaths, doImport]);
 
   const finishCamera = useCallback(async (pages: CamPage[]) => {
     if (!pages.length) { setCamOpen(false); return; }
@@ -1767,7 +1791,7 @@ export default function App() {
         <View style={{flex: 1, backgroundColor: '#000', direction: 'rtl'}}>
           {!camReview ? (
             <>
-              <ScanCameraView style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0}} />
+              <View style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0, backgroundColor: '#000'}} />
               {/* guide frame */}
               <View pointerEvents="none" style={{position: 'absolute', top: '15%', start: '8%', end: '8%',
                 height: camMode === 'document' ? '42%' : camMode === 'qr' ? '34%' : '30%',

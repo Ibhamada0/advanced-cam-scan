@@ -203,9 +203,37 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
 
     override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
         val promise = pendingPromise ?: return
-        if (requestCode != REQ_SCAN && requestCode != REQ_PICK && requestCode != REQ_PICK_PDF) return
+        if (requestCode != REQ_SCAN && requestCode != REQ_PICK && requestCode != REQ_PICK_PDF && requestCode != REQ_SCANNER) return
         pendingPromise = null
         val kind = pendingKind; pendingKind = null
+        if (kind == "scanner") {
+            val out = Arguments.createMap()
+            if (resultCode == Activity.RESULT_OK && data != null) {
+                out.putString("mode", data.getStringExtra("mode") ?: "document")
+                out.putString("qr", data.getStringExtra("qr") ?: "")
+                val pagesArr = Arguments.createArray()
+                try {
+                    val json = org.json.JSONArray(data.getStringExtra("pages") ?: "[]")
+                    for (i in 0 until json.length()) {
+                        val o = json.getJSONObject(i)
+                        val page = Arguments.createMap()
+                        page.putString("path", o.optString("path"))
+                        page.putString("originalPath", o.optString("originalPath"))
+                        val corners = Arguments.createArray()
+                        val cj = o.optJSONArray("corners")
+                        if (cj != null) for (j in 0 until cj.length()) corners.pushDouble(cj.optDouble(j))
+                        page.putArray("corners", corners)
+                        pagesArr.pushMap(page)
+                    }
+                } catch (e: Exception) { /* empty pages */ }
+                out.putArray("pages", pagesArr)
+            } else {
+                out.putString("mode", "document"); out.putString("qr", "")
+                out.putArray("pages", Arguments.createArray())
+            }
+            promise.resolve(out)
+            return
+        }
         if (resultCode != Activity.RESULT_OK || data == null) {
             promise.resolve(Arguments.createArray()); return
         }
@@ -289,18 +317,19 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     }
 
 
-    // ---------- in-app camera (CameraX) ----------
+    // ---------- in-app camera: full native ScannerActivity ----------
+    // The RN-embedded PreviewView stayed black on the user's S23 Ultra
+    // (v3.0/v3.1) and the torch silently no-opped; the scanner now runs
+    // as its own Activity owning the CameraX lifecycle directly.
     @ReactMethod
-    fun captureCamera(promise: Promise) {
-        val view = CameraPreviewView.activeView
-        if (view == null) { promise.reject("CAMERA_NOT_READY", "الكاميرا غير جاهزة"); return }
-        view.capture(promise)
-    }
-
-    @ReactMethod
-    fun setCameraTorch(on: Boolean, promise: Promise) {
-        CameraPreviewView.activeView?.setTorch(on)
-        promise.resolve(on)
+    fun openScanner(mode: String, batch: Boolean, promise: Promise) {
+        val activity = currentActivity ?: run { promise.reject("NO_ACTIVITY", "لا توجد شاشة نشطة"); return }
+        pendingPromise = promise; pendingKind = "scanner"
+        val intent = Intent(activity, ScannerActivity::class.java).apply {
+            putExtra("mode", mode)
+            putExtra("batch", batch)
+        }
+        activity.startActivityForResult(intent, REQ_SCANNER)
     }
 
     /**
@@ -478,22 +507,14 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     fun processCaptured(path: String, mode: String, promise: Promise) {
         Thread {
             try {
-                val forcePortrait = mode == "document" || mode == "id" || mode == "passport"
-                val upright = bakeOrientation(File(path), forcePortrait)
-                val (flat, detected) = detectCornersInternal(upright.absolutePath)
-                var finalPath = upright.absolutePath
-                if (detected && mode != "qr") {
-                    finalPath = perspectiveCropInternal(upright.absolutePath, flat)
-                    // Cropped page: re-check text direction once more.
-                    bakeOrientation(File(finalPath), forcePortrait)
-                }
+                val processed = ScanProcessing.process(reactContext, path, mode)
                 val corners = Arguments.createArray()
-                flat.forEach { corners.pushDouble(it.toDouble()) }
+                processed.corners.forEach { corners.pushDouble(it.toDouble()) }
                 val out = Arguments.createMap()
-                out.putString("path", finalPath)
-                out.putString("originalPath", upright.absolutePath)
+                out.putString("path", processed.path)
+                out.putString("originalPath", processed.originalPath)
                 out.putArray("corners", corners)
-                out.putBoolean("detected", detected)
+                out.putBoolean("detected", processed.detected)
                 promise.resolve(out)
             } catch (e: Exception) { promise.reject("PROCESS_FAILED", e.message, e) }
         }.start()
@@ -1961,5 +1982,6 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         private const val REQ_SCAN = 7301
         private const val REQ_PICK = 7302
         private const val REQ_PICK_PDF = 7303
+        private const val REQ_SCANNER = 7304
     }
 }

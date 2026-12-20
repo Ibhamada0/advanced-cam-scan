@@ -25,6 +25,12 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+      <activity
+        android:name=".ScannerActivity"
+        android:exported="false"
+        android:screenOrientation="portrait"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:theme="@style/AppTheme" />
       <provider
         android:name="androidx.core.content.FileProvider"
         android:authorities="com.scanmaster.fileprovider"
