@@ -390,6 +390,10 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 bmp, max(1, (bmp.width * scale).toInt()), max(1, (bmp.height * scale).toInt()), true) else bmp
             var rotation = mlKitTextRotation(sample)
             if (rotation == 0) rotation = detectTextRotation(sample)
+            // A portrait document is upright or upside down — never let
+            // weak Latin-OCR evidence on an Arabic page rotate it sideways.
+            if (forcePortrait && bmp.height >= bmp.width &&
+                (rotation == 90 || rotation == 270)) rotation = 0
             if (sample !== bmp) sample.recycle()
             // Portrait modes: a landscape page is sideways by definition;
             // if text check was unsure, rotate so the long side is vertical.

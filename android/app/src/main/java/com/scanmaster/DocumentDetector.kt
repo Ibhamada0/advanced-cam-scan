@@ -174,13 +174,16 @@ object DocumentDetector {
         if (candidates.isEmpty()) return Result(FULL_FRAME.copyOf(), false, 0f)
 
         // ---- Score every candidate, keep the best ----
-        var best: Array<FloatArray>? = null
-        var bestScore = -1f
-        for (cand in candidates) {
-            val s = score(cand, w, h, nms, low, blur, sat, priorQuad)
-            if (s > bestScore) { bestScore = s; best = cand }
-        }
-        val winner = best ?: return Result(FULL_FRAME.copyOf(), false, 0f)
+        // Among near-tied candidates prefer the SMALLEST: on a light
+        // patterned cloth an inflated quad that swallows cloth around the
+        // page scores almost as well as the tight page quad (cloth pattern
+        // supplies perimeter edges), and the tight one is the true page.
+        val scored = candidates.map { it to score(it, w, h, nms, low, blur, sat, priorQuad) }
+        val topScore = scored.maxOf { it.second }
+        val nearBest = scored.filter { it.second >= topScore - 0.03f }
+        val (winner, bestScore) = nearBest.minByOrNull {
+            abs(polygonArea(it.first))
+        } ?: return Result(FULL_FRAME.copyOf(), false, 0f)
         if (bestScore < CONFIDENCE_THRESHOLD) {
             return Result(FULL_FRAME.copyOf(), false, bestScore)
         }
@@ -191,13 +194,14 @@ object DocumentDetector {
         val chosen = if (refinedScore >= bestScore - 0.04f) refined else winner
         val confidence = max(bestScore, refinedScore)
 
-        // Tiny safety expansion so page content is never clipped.
+        // Tiny inset so no dark background rim survives the crop; page
+        // margins keep content safe at 0.2% in.
         val cx = chosen.sumOf { it[0].toDouble() }.toFloat() / 4f
         val cy = chosen.sumOf { it[1].toDouble() }.toFloat() / 4f
         val flat = FloatArray(8)
         for (i in 0 until 4) {
-            flat[i * 2] = ((cx + (chosen[i][0] - cx) * 1.006f) / w).coerceIn(0f, 1f)
-            flat[i * 2 + 1] = ((cy + (chosen[i][1] - cy) * 1.006f) / h).coerceIn(0f, 1f)
+            flat[i * 2] = ((cx + (chosen[i][0] - cx) * 0.998f) / w).coerceIn(0f, 1f)
+            flat[i * 2 + 1] = ((cy + (chosen[i][1] - cy) * 0.998f) / h).coerceIn(0f, 1f)
         }
         return Result(flat, true, confidence)
     }
@@ -254,9 +258,9 @@ object DocumentDetector {
             else -> 0.45f
         }
         val areaScore = when {
-            area in 0.25f..0.85f -> 1f
-            area in 0.18f..0.92f -> 0.72f
-            else -> 0.38f
+            area in 0.22f..0.80f -> 1f
+            area in 0.16f..0.88f -> 0.68f
+            else -> 0.30f
         }
         // Prefer a page near the frame centre/guide over a bright object
         // (e.g. a laptop screen) occupying the top of the frame.
@@ -266,12 +270,14 @@ object DocumentDetector {
         val centreScore = (1f - centreDist / 0.62f).coerceIn(0f, 1f)
         // Paper is usually bright and low-saturation; a lit colour screen
         // is highly saturated inside. Mild weight so coloured covers pass.
-        var satSum = 0f; var satCount = 0; var brightSum = 0f
+        var satSum = 0f; var satCount = 0; var brightSum = 0f; var paperHits = 0
         for (i in 0 until 14) for (j in 0 until 14) {
             val pt = quadPoint(quad, (i + 0.5f) / 14f, (j + 0.5f) / 14f)
             val x = pt[0].toInt(); val y = pt[1].toInt()
             if (x in 0 until w && y in 0 until h) {
-                satSum += sat[y * w + x]; brightSum += gray[y * w + x]; satCount++
+                val s = sat[y * w + x]; val g = gray[y * w + x]
+                satSum += s; brightSum += g; satCount++
+                if (s < 55f && g > 105f) paperHits++
             }
         }
         val paperScore = if (satCount == 0) 0.5f else {
@@ -280,6 +286,31 @@ object DocumentDetector {
             (0.65f * (1f - (meanSat / 130f).coerceIn(0f, 1f)) +
                 0.35f * ((meanBright - 70f) / 130f).coerceIn(0f, 1f))
         }
+        // Paper fill: a tight quad is mostly bright low-saturation paper
+        // inside; an inflated quad swallowing patterned cloth is not.
+        val paperFillScore = if (satCount == 0) 0.5f
+            else (paperHits.toFloat() / satCount).coerceIn(0f, 1f)
+        // Border band just inside the perimeter: on a tight quad it is
+        // blank paper margin; on an inflated quad it is cloth/desk. This is
+        // the sharpest discriminator against frame inflation.
+        var bandHits = 0; var bandCount = 0
+        for (side in 0 until 4) {
+            val a = quad[side]; val b = quad[(side + 1) % 4]
+            for (s in 0..24) {
+                val t = 0.04f + 0.92f * s / 24f
+                // 3% of the way from this side toward the opposite side.
+                val u = when (side) { 0 -> t; 1 -> 0.97f; 2 -> 1f - t; else -> 0.03f }
+                val v = when (side) { 0 -> 0.03f; 1 -> t; 2 -> 0.97f; else -> 1f - t }
+                val pt = quadPoint(quad, u, v)
+                val x = pt[0].toInt(); val y = pt[1].toInt()
+                if (x in 0 until w && y in 0 until h) {
+                    bandCount++
+                    if (sat[y * w + x] < 60f && gray[y * w + x] > 100f) bandHits++
+                }
+            }
+        }
+        val borderScore = if (bandCount == 0) 0.5f
+            else (bandHits.toFloat() / bandCount).coerceIn(0f, 1f)
         // Edge support: strong gradients should hug the whole perimeter.
         var supported = 0; var samples = 0; var magSum = 0f
         for (side in 0 until 4) {
@@ -340,9 +371,10 @@ object DocumentDetector {
             priorBonus = 0.07f * (1f - min(1f, meanDiff / 0.14f))
         }
 
-        return (0.30f * edgeScore + 0.14f * contrastScore + 0.13f * angleScore +
-            0.10f * oppScore + 0.09f * areaScore + 0.08f * aspectScore +
-            0.08f * centreScore + 0.08f * paperScore - framePenalty -
+        return (0.26f * edgeScore + 0.12f * contrastScore + 0.11f * angleScore +
+            0.08f * oppScore + 0.07f * areaScore + 0.07f * aspectScore +
+            0.06f * centreScore + 0.06f * paperScore +
+            0.09f * paperFillScore + 0.08f * borderScore - framePenalty -
             texturePenalty + priorBonus)
             .coerceIn(0f, 1f)
     }

@@ -978,11 +978,19 @@ class ScannerActivity : AppCompatActivity() {
     private fun quadInsideGuide(q: FloatArray): Boolean {
         val vw = guideView.width; val vh = guideView.height
         if (vw == 0 || vh == 0) return false
-        val bottomLimit = if (captureMode == "id" || captureMode == "passport") 0.56f else 0.74f
+        // ID/passport must fit their fixed frame. Document/book have no
+        // fixed box: the page only has to be fully inside the actual
+        // preview, so "move back" shows only when a corner is really cut
+        // off by the preview edge — not merely below an arbitrary line
+        // while the whole page is visible.
+        val fixed = captureMode == "id" || captureMode == "passport"
+        val top = if (fixed) 0.06f else 0.015f
+        val bottom = if (fixed) 0.56f else 0.985f
+        val side = if (fixed) 0.015f else 0.004f
         for (i in 0 until 4) {
             val p = analysisToView(q[i * 2], q[i * 2 + 1], vw, vh)
-            if (p[0] < vw * 0.015f || p[0] > vw * 0.985f ||
-                p[1] < vh * 0.06f || p[1] > vh * bottomLimit) return false
+            if (p[0] < vw * side || p[0] > vw * (1f - side) ||
+                p[1] < vh * top || p[1] > vh * bottom) return false
         }
         return true
     }

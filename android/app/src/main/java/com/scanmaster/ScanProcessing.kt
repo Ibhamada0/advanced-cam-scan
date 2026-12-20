@@ -12,6 +12,7 @@ import android.graphics.Paint
 import android.media.ExifInterface
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
+import com.googlecode.tesseract.android.TessBaseAPI
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
@@ -54,17 +55,18 @@ object ScanProcessing {
         }
         var finalPath = upright.absolutePath
         if (detected && mode != "qr") {
-            val cropped = perspectiveCrop(context, upright.absolutePath, flat)
+            val cropped = perspectiveCrop(context, upright.absolutePath, flat,
+                forcePortraitOutput = mode == "document" || mode == "passport")
             // perspectiveCrop returns the input path on matrix failure;
             // never silently keep the full frame in that case.
             if (cropped != upright.absolutePath) {
                 finalPath = cropped
-                bakeOrientation(File(finalPath), forcePortrait)
+                bakeOrientation(context, File(finalPath), forcePortrait)
             } else {
                 detected = false
             }
         }
-        if (!detected) bakeOrientation(File(finalPath), forcePortrait)
+        if (!detected) bakeOrientation(context, File(finalPath), forcePortrait)
         return Processed(finalPath, upright.absolutePath, flat, detected)
     }
 
@@ -112,7 +114,8 @@ object ScanProcessing {
         return file
     }
 
-    private fun mlKitTextRotation(sample: Bitmap): Int {
+    /** ML Kit line-direction evidence: rotation, line count, median angle. */
+    private fun mlKitTextRotation(sample: Bitmap): Triple<Int, Int, Double> {
         return try {
             val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
             val result = Tasks.await(recognizer.process(InputImage.fromBitmap(sample, 0)), 20, TimeUnit.SECONDS)
@@ -128,35 +131,111 @@ object ScanProcessing {
                 angles.add(deg)
             }
             recognizer.close()
-            if (angles.size < 2) return 0
+            if (angles.size < 2) return Triple(0, angles.size, 0.0)
             angles.sort()
             val median = angles[angles.size / 2]
-            when {
+            val rotation = when {
                 median < 45 || median >= 315 -> 0
                 median < 135 -> 270
                 median < 225 -> 180
                 else -> 90
             }
-        } catch (e: Exception) { 0 }
+            Triple(rotation, angles.size, median)
+        } catch (e: Exception) { Triple(0, 0, 0.0) }
     }
 
-    fun bakeOrientation(file: File, forcePortrait: Boolean): File {
+    private fun ensureTessData(context: Context): String {
+        val base = File(context.filesDir, "tesseract")
+        val tessDir = File(base, "tessdata").apply { mkdirs() }
+        for (lang in listOf("ara", "eng")) {
+            val out = File(tessDir, "$lang.traineddata")
+            val assetSize = try {
+                context.assets.openFd("tessdata/$lang.traineddata").use { it.length }
+            } catch (e: Exception) { -1L }
+            if (!out.exists() || (assetSize > 0 && out.length() != assetSize)) {
+                context.assets.open("tessdata/$lang.traineddata").use { input ->
+                    FileOutputStream(out).use { input.copyTo(it) }
+                }
+            }
+        }
+        return base.absolutePath
+    }
+
+    /**
+     * OCR-score (Tesseract ara+eng) the given candidate rotations and
+     * return the winner only on a clear margin. Arabic pages defeat the
+     * Latin ML Kit recognizer, whose few spurious lines used to rotate an
+     * already-upright portrait page sideways.
+     */
+    private fun tesseractBestRotation(
+        context: Context, sample: Bitmap, candidates: IntArray
+    ): Int {
+        val tess = TessBaseAPI()
+        try {
+            if (!tess.init(ensureTessData(context), "ara+eng")) return 0
+            tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+            fun score(rotation: Int): Pair<Double, Int> {
+                val img = rotateBitmap(sample, rotation)
+                tess.setImage(img)
+                val text = tess.utF8Text ?: ""
+                val letters = text.count { it.isLetter() }
+                val conf = try { tess.meanConfidence() } catch (e: Exception) { 0 }
+                if (img !== sample) img.recycle()
+                return (conf * (1.0 + kotlin.math.ln(1.0 + letters)) + letters * 0.5) to letters
+            }
+            val base = score(0)
+            var bestRotation = 0
+            var best = base
+            for (rotation in candidates) {
+                if (rotation == 0) continue
+                val candidate = score(rotation)
+                if (candidate.first > best.first) { best = candidate; bestRotation = rotation }
+            }
+            return if (bestRotation != 0 && best.second >= 8 &&
+                best.first > base.first * 1.18 + 4) bestRotation else 0
+        } catch (e: Exception) {
+            return 0
+        } finally {
+            try { tess.recycle() } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    fun bakeOrientation(context: Context, file: File, forcePortrait: Boolean): File {
         try {
             val orientation = FileInputStream(file).use { input ->
                 ExifInterface(input).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
             }
             var bmp = loadBitmap(file.absolutePath, 4200)
-            // loadBitmap already baked EXIF; only text/portrait rotation
-            // remains. Always rewrite so no stale EXIF survives.
             var changed = orientation != ExifInterface.ORIENTATION_NORMAL &&
                 orientation != ExifInterface.ORIENTATION_UNDEFINED
             val scale = 1100f / max(bmp.width, bmp.height)
             val sample = if (scale < 1f) Bitmap.createScaledBitmap(
                 bmp, max(1, (bmp.width * scale).toInt()), max(1, (bmp.height * scale).toInt()), true) else bmp
-            var rotation = mlKitTextRotation(sample)
+            val portrait = bmp.height >= bmp.width
+            var rotation = 0
+            if (forcePortrait && portrait) {
+                // A portrait document crop is already the right way up or
+                // upside down — NEVER rotate it 90/270 on text evidence.
+                // Only a clear 180 verdict (many consistent ML Kit lines,
+                // or Tesseract ara+eng scoring) flips it.
+                val (mlRotation, lines, median) = mlKitTextRotation(sample)
+                rotation = if (mlRotation == 180 && lines >= 4 &&
+                    median in 155.0..205.0) 180
+                    else tesseractBestRotation(context, sample, intArrayOf(180))
+            } else if (forcePortrait && !portrait) {
+                // Sideways page: choose the direction that reads upright.
+                val (mlRotation, lines, _) = mlKitTextRotation(sample)
+                rotation = if ((mlRotation == 90 || mlRotation == 270) && lines >= 4)
+                    mlRotation
+                    else tesseractBestRotation(context, sample, intArrayOf(90, 270))
+                if (rotation == 0) rotation = 90
+            } else {
+                val (mlRotation, lines, _) = mlKitTextRotation(sample)
+                rotation = if (lines >= 4) mlRotation
+                    else tesseractBestRotation(context, sample, intArrayOf(90, 180, 270))
+            }
             if (sample !== bmp) sample.recycle()
-            if (rotation == 0 && forcePortrait && bmp.width > bmp.height) rotation = 90
             if (rotation != 0) { bmp = rotateBitmap(bmp, rotation); changed = true }
             if (changed) {
                 FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
@@ -312,10 +391,13 @@ object ScanProcessing {
         return result
     }
 
-    fun perspectiveCrop(context: Context, path: String, flat: FloatArray): String {
+    fun perspectiveCrop(
+        context: Context, path: String, flat: FloatArray,
+        forcePortraitOutput: Boolean = false
+    ): String {
         val src = loadBitmap(path, 4200)
         val w = src.width.toFloat(); val h = src.height.toFloat()
-        val srcPts = FloatArray(8)
+        var srcPts = FloatArray(8)
         for (i in 0 until 4) {
             srcPts[i * 2] = flat[i * 2].coerceIn(0f, 1f) * w
             srcPts[i * 2 + 1] = flat[i * 2 + 1].coerceIn(0f, 1f) * h
@@ -324,8 +406,16 @@ object ScanProcessing {
             val dx = srcPts[a * 2] - srcPts[b * 2]; val dy = srcPts[a * 2 + 1] - srcPts[b * 2 + 1]
             return kotlin.math.sqrt(dx * dx + dy * dy)
         }
-        val outW = max(200, ((dist(0, 1) + dist(3, 2)) / 2f).toInt())
-        val outH = max(200, ((dist(0, 3) + dist(1, 2)) / 2f).toInt())
+        var outW = max(200, ((dist(0, 1) + dist(3, 2)) / 2f).toInt())
+        var outH = max(200, ((dist(0, 3) + dist(1, 2)) / 2f).toInt())
+        if (forcePortraitOutput && outW > outH) {
+            // Corner ordering made a long side the top edge, so the crop
+            // would come out landscape/sideways. Rotate the corner start
+            // by one so a short side is on top and the page is portrait;
+            // bakeOrientation then resolves a possible 180 flip.
+            srcPts = FloatArray(8) { i -> srcPts[(i + 2) % 8] }
+            val tmp = outW; outW = outH; outH = tmp
+        }
         val dstPts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
         val matrix = Matrix()
         if (!matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)) return path
