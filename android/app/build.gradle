@@ -88,8 +88,8 @@ android {
         applicationId "com.scanmaster"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 29
-        versionName "4.8"
+        versionCode 30
+        versionName "4.8.1"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
         }
