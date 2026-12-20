@@ -17,7 +17,7 @@
 - **تعديل صور احترافي**: فلاتر (ذكي، مستند، تحسين، صورة، زاهي، دافئ، بارد، رمادي، أبيض وأسود، سيبيا، عكس)، منزلقات سطوع وتباين وتشبع وحدة وحرارة لون، قص يدوي بنسب، تدوير وقلب، توقيع مرسوم، رسم وتعليق نصي، علامة مائية.
 - **مكتبة مستندات**: بحث وفرز وشبكة/قائمة ومجلدات ومفضلة، تحديد متعدد ودمج، تقسيم ونسخ، إعادة ترتيب صفحات، قفل بسيط برقم سري.
 - **مركز تصدير**: PDF بمقاسات A4 وA5 وA3 وLetter وLegal واتجاهات وجودات وعلامة مائية وطباعة، JPG وPNG وWEBP، TXT من OCR، **Word DOCX** بنص OCR منظم مع خيار تضمين صور الصفحات، وZIP شامل (PDF + TXT + DOCX + صور). حفظ في التنزيلات أو مشاركة.
-- **OCR عربي** على الجهاز بمحرك Tesseract بدون إنترنت، وإنجليزي بـ ML Kit، مع اختيار اللغة وتصدير TXT وWord باتجاه RTL، ونسخ وتسمية ذكية.
+- **OCR عربي وإنجليزي** على الجهاز بنماذج PP-OCRv5 الذكية أوفلاين بدون إنترنت (PaddlePaddle، Apache-2.0)، مع اختيار اللغة وترتيب قراءة هندسي وتصدير TXT وWord باتجاه RTL، ونسخ وتسمية ذكية، وTesseract وML Kit احتياطيًا.
 - **وضع ليلي** وحفظ محلي كامل.
 
 ## حدود صريحة
@@ -67,4 +67,4 @@ MIT © Ibrahim
 
 ## مكونات مفتوحة المصدر
 
-CameraX وML Kit من Google، وTesseract/Tesseract4Android للعربي (Apache-2.0)، وZXing لقراءة QR (Apache-2.0)، وReact Native (MIT)، وخط Tajawal (OFL). كشف الحواف بأسلوب blur ثم Sobel ثم hull ثم quad المستوحى من ماسحات MIT مثل PocketScan ومنفذ بـ Kotlin بدون OpenCV الثقيل. استُبعدت مشاريع GPL/AGPL لعدم توافق الترخيص، وOpenCV لحجمه، وPP-OCR العربي لقيود Android 13/arm64.
+CameraX وML Kit من Google، ونماذج PP-OCRv5 من PaddlePaddle للعربي والإنجليزي أوفلاين (Apache-2.0) مع Tesseract/Tesseract4Android احتياطيًا (Apache-2.0)، وZXing لقراءة QR (Apache-2.0)، وReact Native (MIT)، وخط Tajawal (OFL). كشف الحواف بأسلوب blur ثم Sobel ثم hull ثم quad المستوحى من ماسحات MIT مثل PocketScan ومنفذ بـ Kotlin بدون OpenCV الثقيل. استُبعدت مشاريع GPL/AGPL لعدم توافق الترخيص، وOpenCV لحجمه.

@@ -837,7 +837,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         }.start()
     }
 
-    // ---------- OCR (Arabic via Tesseract on-device, English via ML Kit) ----------
+    // ---------- OCR (PP-OCRv5 offline AI primary; Tesseract/ML Kit fallback) ----------
     private fun ensureTessData(): String {
         val base = File(reactContext.filesDir, "tesseract")
         val tessDir = File(base, "tessdata").apply { mkdirs() }
@@ -900,10 +900,22 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    private fun runOcr(path: String, lang: String): String = when (lang) {
-        "ara" -> tesseractOcr(path, "ara")
-        "ara+eng" -> tesseractOcr(path, "ara+eng")
-        else -> mlKitOcr(path)
+    private fun runOcr(path: String, lang: String): String {
+        // PP-OCRv5 offline AI engine first (Arabic + English); any
+        // failure or empty result falls back to Tesseract / ML Kit.
+        try {
+            PpOcrEngine.init(reactContext)
+            val bmp = loadBitmap(path, 2600)
+            val text = PpOcrEngine.ocr(bmp, lang)
+            if (!text.isNullOrBlank()) return text
+        } catch (t: Throwable) {
+            // fall through to the legacy engines
+        }
+        return when (lang) {
+            "ara" -> tesseractOcr(path, "ara")
+            "ara+eng" -> tesseractOcr(path, "ara+eng")
+            else -> mlKitOcr(path)
+        }
     }
 
     @ReactMethod

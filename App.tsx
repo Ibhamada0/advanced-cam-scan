@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.5';
+const APP_VERSION = '4.6';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -1835,7 +1835,7 @@ export default function App() {
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>لغة استخراج النص OCR</Text>
-        <Text style={s.infoText}>العربي Tesseract والإنجليزي ML Kit — على الجهاز بدون إنترنت.</Text>
+        <Text style={s.infoText}>عربي وإنجليزي بنموذج PP-OCRv5 الذكي أوفلاين على الجهاز بدون إنترنت.</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
           {OCR_LANGS.map(l => (
             <Chip key={l.key} label={l.label} active={ocrLang === l.key} onPress={() => setOcrLang(l.key)} />
@@ -1892,7 +1892,8 @@ export default function App() {
         <Text style={s.infoText}>
           زر المسح يستخدم ML Kit من Google: كشف تلقائي لحواف المستند، قص وتصحيح منظور،
           تحسين إضاءة، ومسح متتابع لصفحات متعددة. استخراج النص OCR يدعم العربية بمحرك
-          Tesseract والإنجليزية بمحرك ML Kit، وكلاهما يعمل على الجهاز بدون إنترنت.
+          PP-OCRv5 من PaddlePaddle (Apache-2.0) للعربية والإنجليزية أوفلاين بالكامل،
+          مع Tesseract وML Kit احتياطيًا عند الحاجة.
         </Text>
       </View>
       <View style={s.infoCard}>
@@ -1950,8 +1951,9 @@ export default function App() {
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>ملاحظات تقنية</Text>
         <Text style={s.infoText}>
-          كاميرا المسح داخل التطبيق بـ CameraX مع قص تلقائي، ومسح QR بـ ML Kit وZXing (Apache-2.0)، واستخراج النص يدعم العربية
-          (Tesseract) والإنجليزية (ML Kit) على الجهاز، وأفضل دقة للنص العربي المطبوع الواضح.
+          كاميرا المسح داخل التطبيق بـ CameraX مع قص تلقائي، ومسح QR بـ ML Kit وZXing (Apache-2.0)، واستخراج النص
+          بنماذج PP-OCRv5 من PaddlePaddle (Apache-2.0) أوفلاين: كشف سطور (حوالي 1.4MB) وتعرف عربي
+          (حوالي 2.2MB) وإنجليزي (حوالي 2.2MB) مع ترتيب قراءة هندسي، وTesseract وML Kit احتياطيًا.
           تحديد زوايا المستند بثلاثة نماذج ذكاء اصطناعي DocAligner من DocsaidLab (Apache-2.0)
           تعمل أوفلاين بالكامل بمحرك TensorFlow Lite: LCNet100 (حوالي 2.4MB) للتحديد الحي السريع،
           FastViT-T8 (حوالي 3.6MB) للتوازن، وFastViT-SA24 الأقوى (حوالي 25MB) للقص النهائي،
@@ -3307,7 +3309,7 @@ export default function App() {
                 </View>
               </>)}
               <Text style={[s.infoText, {marginTop: 12}]}>
-                Word وTXT يستخرجان النص على الجهاز: عربي بـ Tesseract وإنجليزي بـ ML Kit، بدون إنترنت.
+                Word وTXT يستخرجان النص على الجهاز بنموذج PP-OCRv5 الذكي عربي وإنجليزي، بدون إنترنت.
               </Text>
             </ScrollView>
             <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>

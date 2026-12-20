@@ -4,6 +4,8 @@
 
 > v3.3 moves the scanner to a full native Android Activity (CameraX) after the React Native-embedded preview stayed black and the torch did not respond on a Galaxy S23 Ultra despite granted permission. The native camera screen keeps all modes visible, Batch inside normal scanning, count + thumbnails with review/edit/delete, a working torch + capture flash, and shows the real error with retry instead of a silent black preview.
 
+> v4.6 (AI models plan, phase 1) makes offline PP-OCRv5 the primary OCR engine for Arabic and English: PP-OCRv5_mobile_det line detection (~1.4 MB) + arabic_PP-OCRv5_mobile_rec (~2.2 MB) + en_PP-OCRv5_mobile_rec (~2.2 MB) by PaddlePaddle/PaddleOCR (Apache-2.0), converted ONNX → TFLite with dynamic-range int8 weight quantization and bundled in the APK, fully on-device with no network at runtime. Arabic visual-order CTC output is reversed back to logical RTL and embedded digit/Latin tokens are merged from the English recognizer at their x-positions; reading order uses a geometric XY-cut (PP-DocLayout-S has no official ONNX release, so the layout model is deferred rather than shipping a community export). Models load lazily on first OCR use, never at launch, and any failure falls back to Tesseract/ML Kit. On a generated Arabic+English page PP-OCRv5 read all 8 lines correctly (digits inside Arabic lines recovered by the merge), while Tesseract ara+eng dropped two Arabic lines on the same page.
+>
 > v4.5 removes dark background rims from the final crop: the confident live outline the user saw is now authoritative — full-frame SA24 re-detection is reconciled against it and can no longer expand past it into a dark laptop/desk edge (expanded, shrunk or strongly disagreeing final quads fall back to the live corners; agreeing quads blend by confidence), and every final quad gets a small safe inner inset. Home/camera/review transitions no longer flicker or split (no activity slide transition, soft partial screen fade, review overlay fade-in).
 >
 > v4.4 bundles three offline DocAligner models (DocsaidLab, Apache-2.0, TensorFlow Lite, no network at runtime), each doing the task it is best at, with the mode selectable in Settings (نماذج الذكاء الاصطناعي): LCNet100 (~2.4 MB FP16, fastest) for the live outline, FastViT-T8 (~3.6 MB INT8) for a balanced live outline, and FastViT-SA24 (~25 MB mixed INT8/FP32, strongest — SmartDoc 2015 JI 0.9937 vs T8 0.9906 and LC100 0.9892) for the final capture/import crop. Modes: Auto smart (LC100 live + SA24 final), Fast (LC100 everywhere), Balanced (T8 live + SA24 final), Max accuracy (SA24 everywhere, adaptive analysis rate keeps the preview smooth). Final detection cascades SA24 → T8 → LC100 by confidence, then the classical engine. NNAPI is tried with automatic CPU fallback; models load lazily on first camera/crop use, never at app launch (v4.4.1 crash fix: the v4.4.0 GPU-delegate warm-up at startup could crash the app on open, so the GPU delegate was removed and every AI failure now falls back to the classical engine). The APK grows by roughly 29 MB for the two added models; that is the explicit cost of the strongest model plus per-task fusion.
@@ -37,7 +39,7 @@ The app checks for updates automatically on launch, and you can also check manua
 - **Professional photo editing** — filters (smart, document, enhance, photo, vivid, warm, cool, grayscale, black & white, sepia, invert), brightness/contrast/saturation/sharpness/temperature sliders, manual crop with aspect ratios, rotate, flip, drawn signature, annotations, text notes, watermark.
 - **Document library** — search, sort, grid/list, folders, favorites, multi-select merge, split, duplicate, page reorder, simple PIN lock.
 - **Export center** — PDF (A4/A5/A3/Letter/Legal, auto/portrait/landscape, quality levels, watermark, print), JPG, PNG, WEBP, TXT from OCR, **Word DOCX** (structured OCR text with optional embedded page images), and an all-in-one ZIP (PDF + TXT + DOCX + page images). Save to Downloads or share.
-- **OCR** — on-device text recognition in **Arabic** (Tesseract, bundled `ara` data, no internet) and English/Latin (ML Kit), with language picker (Arabic / English / Arabic+English), copy and smart naming. Arabic text exports to TXT and Word with proper RTL paragraphs.
+- **OCR** — offline **PP-OCRv5** AI models (PaddlePaddle, Apache-2.0) for Arabic and English text recognition on-device, no internet, with geometric reading order, language picker (Arabic / English / Arabic+English), copy and smart naming; Tesseract/ML Kit remain as fallback. Arabic text exports to TXT and Word with proper RTL paragraphs.
 - **Scan-type picker** inside the scan flow (document, ID card, passport, book, QR) with guidance for each mode.
 - **Royal-blue app icon** — luxury royal gradient, white document with gold scan corners and scan line, all densities + adaptive icon.
 - **Professional in-app updates** from GitHub Releases — version/size/date/notes sheet, live progress with percentage, downloaded MB, network speed and ETA, cancel/retry.
@@ -46,7 +48,7 @@ The app checks for updates automatically on launch, and you can also check manua
 
 ## ⚠️ Known limits
 
-- Arabic OCR (Tesseract) is best on clear printed text; handwriting and poor-quality photos are less accurate.
+- OCR is best on clear printed text; handwriting and poor-quality photos are less accurate.
 - Smart scanning and QR rely on up-to-date Google Play services.
 - The PIN lock is a simple UI protection, not full file encryption.
 
@@ -101,13 +103,13 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 - **تعديل احترافي**: فلاتر كتير، منزلقات سطوع وتباين وتشبع وحدة وحرارة لون، قص وتدوير وقلب، توقيع، تعليق ورسم، علامة مائية.
 - **مكتبة مستندات**: بحث وفرز ومجلدات ومفضلة ودمج وتقسيم ونسخ وإعادة ترتيب وقفل برقم سري.
 - **مركز تصدير**: PDF بمقاسات وجودات مختلفة وطباعة، JPG وPNG وWEBP، نص TXT، **Word DOCX**، وZIP شامل.
-- **استخراج نص OCR عربي** على الجهاز بمحرك Tesseract بدون إنترنت، وإنجليزي بـ ML Kit، مع اختيار اللغة (عربي/إنجليزي/عربي+إنجليزي) وتصدير Word باتجاه RTL سليم.
+- **استخراج نص OCR عربي وإنجليزي** على الجهاز بنماذج PP-OCRv5 الذكية أوفلاين بدون إنترنت، مع اختيار اللغة (عربي/إنجليزي/عربي+إنجليزي) وترتيب قراءة هندسي وتصدير Word باتجاه RTL سليم، وTesseract وML Kit احتياطيًا.
 - **ثيمات كتير**: المظهر (فاتح/ليلي/حسب الجهاز، والافتراضي فاتح) منفصل تمامًا عن لون الثيم (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، أسود) — تغيير اللون لا يفعّل الليلي أبدًا، وواجهة جديدة كليًا من الإصدار 2.5 مع إصلاحات تخطيط في 2.6 وسحب زوايا قص ثابت وسلس في 2.7 بدون قفز أو اهتزاز: هيدر بتدرّج لوني وإحصائيات حية، أزرار مسح سريعة زجاجية، بطاقات بظلال ناعمة، شريط سفلي عائم وزر مسح متدرّج بارز في المنتصف، وخط **Tajawal** العربي الاحترافي مضمّن داخل التطبيق.
 - **تحديث احترافي من داخل التطبيق** من GitHub عبر المتصفح بدون إذن تثبيت حزم، وأيقونة ملكية زرقاء فاخرة بلمسة ذهبية، وحفظ محلي كامل.
 
 ## ⚠️ حدود معروفة
 
-- OCR العربي (Tesseract) أدق على النص المطبوع الواضح، وأضعف على خط اليد والصور الرديئة.
+- OCR أدق على النص المطبوع الواضح، وأضعف على خط اليد والصور الرديئة.
 - المسح الذكي وQR يحتاجان خدمات Google Play محدثة.
 - القفل برقم سري حماية واجهة بسيطة، وليس تشفيرًا كاملًا للملفات.
 
@@ -118,14 +120,15 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 ## Open-source components
 
 - CameraX, ML Kit (document/text/barcode) — Google, Apache-2.0 / Play services terms
-- Tesseract OCR + Tesseract4Android (Arabic `ara` data) — Apache-2.0
+- PP-OCRv5 OCR models by PaddlePaddle/PaddleOCR (PP-OCRv5_mobile_det, arabic_PP-OCRv5_mobile_rec, en_PP-OCRv5_mobile_rec), converted ONNX → TFLite with dynamic-range int8 weight quantization and bundled offline — Apache-2.0
+- Tesseract OCR + Tesseract4Android (Arabic `ara` data, fallback) — Apache-2.0
 - ZXing core (QR/barcode fallback) — Apache-2.0
 - DocAligner document-corner models by DocsaidLab (https://github.com/DocsaidLab/DocAligner), converted to TensorFlow Lite and bundled offline — Apache-2.0: LCNet100 FP16 (~2.4 MB), FastViT-T8 INT8 (~3.6 MB), FastViT-SA24 mixed INT8/FP32 (~25 MB); TensorFlow Lite runtime — Apache-2.0
 - React Native, AsyncStorage, react-native-svg — MIT
 - Tajawal font — SIL Open Font License 1.1
 - Document detection combines the offline AI corner model above with an original multi-strategy classical engine (Canny-style edges, Otsu/adaptive thresholds, component polygon approximation, candidate scoring, line-fit refinement) implemented in plain Kotlin without bundling OpenCV; the classical engine is the fallback when model confidence is low.
 
-Evaluated and not adopted: GPL/AGPL scanners (ScanLens, PixelScan/FairScan model, Scanly, iText) for license incompatibility with this MIT project; OpenCV Android (~30MB native) and PP-OCR Arabic (Android 13+/arm64-only, occasional updates) for size/compatibility; ML Kit modal scanner wrappers (react-native-document-scanner-plugin, MIT) because the in-app camera replaces the modal flow; zynkware Document-Scanning SDK (MIT but unmaintained since 2020, old OpenCV).
+Evaluated and not adopted: GPL/AGPL scanners (ScanLens, PixelScan/FairScan model, Scanly, iText) for license incompatibility with this MIT project; OpenCV Android (~30MB native) for size; ML Kit modal scanner wrappers (react-native-document-scanner-plugin, MIT) because the in-app camera replaces the modal flow; zynkware Document-Scanning SDK (MIT but unmaintained since 2020, old OpenCV).
 
 
 ## Google Play Protect
