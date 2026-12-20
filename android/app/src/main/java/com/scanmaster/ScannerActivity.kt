@@ -67,7 +67,7 @@ class ScannerActivity : AppCompatActivity() {
         "document" to "مستند", "id" to "بطاقة", "passport" to "باسبور",
         "book" to "كتاب", "qr" to "QR")
     private val guides = mapOf(
-        "document" to "خلّي المستند كله جوه الإطار",
+        "document" to "وجّه الكاميرا على الورقة كلها",
         "id" to "صوّر وجه البطاقة الأول وبعدين ظهرها",
         "passport" to "صفحة البيانات مستوية بدون لمعة",
         "book" to "افتح الكتاب على صفحتين متقابلتين",
@@ -85,6 +85,9 @@ class ScannerActivity : AppCompatActivity() {
     private var needQuadReset = false
     private var lastAnalysisAt = 0L
     private lateinit var guideView: GuideView
+    private lateinit var statusPill: TextView
+    @Volatile private var detectionState = "search"
+    private var lastStatusText = ""
     private lateinit var autoBtn: Button
     private var torchOn = false
     private var busy = false
@@ -118,7 +121,21 @@ class ScannerActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun pill(bg: Int, radius: Int = 999): GradientDrawable =
-        GradientDrawable().apply { setColor(bg); cornerRadius = dp(radius).toFloat() }
+        GradientDrawable().apply {
+            setColor(bg); cornerRadius = dp(radius).toFloat()
+            setStroke(dp(1), Color.argb(80, 255, 255, 255))
+        }
+
+    private fun gradientPill(c1: Int, c2: Int): GradientDrawable =
+        GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(c1, c2)).apply {
+            cornerRadius = dp(999).toFloat()
+            setStroke(dp(1), Color.argb(110, 255, 255, 255))
+        }
+
+    private fun scrim(top: Boolean): GradientDrawable =
+        GradientDrawable(
+            if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
+            intArrayOf(Color.argb(185, 5, 8, 16), Color.argb(0, 5, 8, 16)))
 
     private fun label(text: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false): TextView =
         TextView(this).apply {
@@ -130,7 +147,8 @@ class ScannerActivity : AppCompatActivity() {
     private fun chip(text: String, onClick: () -> Unit): Button = Button(this).apply {
         this.text = text; textSize = 13f; setTextColor(Color.WHITE)
         typeface = fontBold; isAllCaps = false
-        background = pill(Color.argb(140, 0, 0, 0))
+        background = pill(Color.argb(120, 10, 14, 24))
+        elevation = dp(4).toFloat()
         setPadding(dp(12), dp(6), dp(12), dp(6))
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
         setOnClickListener { onClick() }
@@ -182,7 +200,8 @@ class ScannerActivity : AppCompatActivity() {
         // Top bar
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(40), dp(14), dp(8))
+            setPadding(dp(14), dp(42), dp(14), dp(22))
+            background = scrim(true)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         }
@@ -199,12 +218,29 @@ class ScannerActivity : AppCompatActivity() {
         flashBtn = chip("⚡ فلاش") { toggleFlash() }
         top.addView(flashBtn)
         root.addView(top)
+        statusPill = label("ابحث عن المستند…", 13f, Color.WHITE, true).apply {
+            background = pill(Color.argb(150, 10, 14, 24))
+            setPadding(dp(16), dp(7), dp(16), dp(7))
+            elevation = dp(6).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(104) }
+        }
+        root.addView(statusPill)
 
         // Bottom panel
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(150, 0, 0, 0))
-            setPadding(dp(12), dp(10), dp(12), dp(20))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.argb(225, 5, 8, 16), Color.argb(120, 5, 8, 16))).apply {
+                cornerRadii = floatArrayOf(
+                    dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(), dp(26).toFloat(),
+                    0f, 0f, 0f, 0f)
+                setStroke(dp(1), Color.argb(60, 255, 255, 255))
+            }
+            elevation = dp(10).toFloat()
+            setPadding(dp(12), dp(14), dp(12), dp(22))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
         }
@@ -263,12 +299,20 @@ class ScannerActivity : AppCompatActivity() {
         })
         val captureBtn = Button(this).apply {
             text = "📷"; textSize = 30f; isAllCaps = false
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL; setColor(Color.WHITE)
-                setStroke(dp(5), Color.argb(160, 255, 255, 255))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.WHITE, Color.rgb(219, 234, 254))).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(dp(4), Color.rgb(37, 99, 235))
             }
+            elevation = dp(10).toFloat()
             layoutParams = LinearLayout.LayoutParams(dp(84), dp(84))
-            setOnClickListener { capture() }
+            setOnClickListener {
+                animate().scaleX(0.9f).scaleY(0.9f).setDuration(90)
+                    .withEndAction { animate().scaleX(1f).scaleY(1f).setDuration(140).start() }
+                    .start()
+                capture()
+            }
         }
         captureRow.addView(captureBtn)
         captureRow.addView(View(this).apply {
@@ -382,7 +426,25 @@ class ScannerActivity : AppCompatActivity() {
 
     private fun setMode(key: String) {
         mode = key
+        detectionState = "search"; stableCount = 0; lastQuad = null; detectedQuad = null
         refreshUi()
+        guideView.invalidate()
+    }
+
+    /** Detection state pill: searching / move closer / move back / hold / ready. */
+    private fun setStatus(state: String, text: String) {
+        detectionState = state
+        if (text == lastStatusText) return
+        lastStatusText = text
+        runOnUiThread {
+            statusPill.text = text
+            statusPill.background = when (state) {
+                "ready" -> gradientPill(Color.rgb(22, 163, 74), Color.rgb(16, 185, 129))
+                "confident" -> gradientPill(Color.rgb(13, 148, 136), Color.rgb(16, 185, 129))
+                "weak", "out", "far" -> gradientPill(Color.rgb(217, 119, 6), Color.rgb(245, 158, 11))
+                else -> pill(Color.argb(150, 10, 14, 24))
+            }
+        }
     }
 
     private fun refreshUi() {
@@ -393,13 +455,13 @@ class ScannerActivity : AppCompatActivity() {
         }
         guideText.text = guides[mode] ?: ""
         for ((key, btn) in modeButtons) {
-            btn.background = pill(if (key == mode) Color.rgb(37, 99, 235) else Color.argb(140, 0, 0, 0))
+            btn.background = if (key == mode) gradientPill(Color.rgb(37, 99, 235), Color.rgb(14, 165, 233)) else pill(Color.argb(110, 255, 255, 255))
         }
         batchBtn.text = if (batch) "Batch شغال" else "Batch مقفول"
-        batchBtn.background = pill(if (batch) Color.rgb(37, 99, 235) else Color.argb(90, 255, 255, 255))
+        batchBtn.background = if (batch) gradientPill(Color.rgb(37, 99, 235), Color.rgb(14, 165, 233)) else pill(Color.argb(90, 255, 255, 255))
         autoBtn.text = if (autoCapture) "تلقائي شغال" else "تلقائي مقفول"
-        autoBtn.background = pill(if (autoCapture) Color.rgb(22, 163, 74) else Color.argb(90, 255, 255, 255))
-        flashBtn.background = pill(if (torchOn) Color.rgb(217, 164, 32) else Color.argb(140, 0, 0, 0))
+        autoBtn.background = if (autoCapture) gradientPill(Color.rgb(22, 163, 74), Color.rgb(16, 185, 129)) else pill(Color.argb(90, 255, 255, 255))
+        flashBtn.background = if (torchOn) gradientPill(Color.rgb(217, 164, 32), Color.rgb(245, 158, 11)) else pill(Color.argb(120, 10, 14, 24))
         countText.text = "${pages.size} صورة"
         thumbsRow.removeAllViews()
         pages.forEachIndexed { i, page ->
@@ -407,6 +469,14 @@ class ScannerActivity : AppCompatActivity() {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 layoutParams = LinearLayout.LayoutParams(dp(40), dp(52)).apply { setMargins(dp(3), 0, dp(3), 0) }
                 setImageBitmap(BitmapFactory.decodeFile(page.path))
+                background = pill(Color.argb(160, 255, 255, 255), 10)
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: android.graphics.Outline) {
+                        o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat())
+                    }
+                }
                 setOnClickListener { openReview(i) }
             }
             thumbsRow.addView(iv)
@@ -482,7 +552,7 @@ class ScannerActivity : AppCompatActivity() {
 
     private fun analyzeDocument(proxy: androidx.camera.core.ImageProxy) {
         val now = System.currentTimeMillis()
-        if (now - lastAnalysisAt < 300 || busy || reviewOverlay.visibility == View.VISIBLE) return
+        if (now - lastAnalysisAt < 220 || busy || reviewOverlay.visibility == View.VISIBLE) return
         lastAnalysisAt = now
         try {
             // Sample inside cropRect (what the preview actually shows) and
@@ -490,7 +560,7 @@ class ScannerActivity : AppCompatActivity() {
             // -paper mask also matched a bright laptop screen.
             val crop = proxy.cropRect
             val w = crop.width(); val h = crop.height()
-            val step = maxOf(1, maxOf(w, h) / 480)
+            val step = maxOf(1, maxOf(w, h) / 420)
             val sw = w / step; val sh = h / step
             val pixels = IntArray(sw * sh)
             val yPlane = proxy.planes[0]; val uPlane = proxy.planes[1]; val vPlane = proxy.planes[2]
@@ -522,8 +592,9 @@ class ScannerActivity : AppCompatActivity() {
             detectedConfidence = result.confidence
             if (!detected) {
                 detectedQuad = null; stableCount = 0; lastQuad = null; needQuadReset = false
+                setStatus("search", "ابحث عن المستند…")
                 runOnUiThread {
-                    guideText.text = "وجّه الكاميرا على المستند، وبعّد شوية لو الورقة أكبر من الإطار"
+                    guideText.text = guides[mode] ?: ""
                     guideView.invalidate()
                 }
                 return
@@ -546,12 +617,21 @@ class ScannerActivity : AppCompatActivity() {
             stableCount = if (prev != null && rawMovement < 0.025f) stableCount + 1 else 0
             lastQuad = quad
             val insideGuide = quadInsideGuide(quad)
+            var area2 = 0f
+            for (i in 0 until 4) {
+                val j = (i + 1) % 4
+                area2 += quad[i * 2] * quad[j * 2 + 1] - quad[j * 2] * quad[i * 2 + 1]
+            }
+            val quadArea = kotlin.math.abs(area2) / 2f
+            when {
+                !insideGuide -> setStatus("out", "بعّد الموبايل شوية")
+                quadArea < 0.16f -> setStatus("far", "قرّب من المستند")
+                detectedConfidence < 0.62f -> setStatus("weak", "ثبّت وحسّن الإضاءة")
+                stableCount >= 2 -> setStatus("ready", "جاهز ✓")
+                else -> setStatus("confident", "ثبّت لحظة…")
+            }
             runOnUiThread {
-                guideText.text = when {
-                    !insideGuide -> "بعّد الموبايل لحد ما المستند كله يدخل جوه الإطار"
-                    detectedConfidence < 0.62f -> "ثبّت الموبايل وحسّن الإضاءة عشان التحديد يبقى دقيق"
-                    else -> guides[mode] ?: ""
-                }
+                guideText.text = guides[mode] ?: ""
                 guideView.invalidate()
             }
             if (autoCapture && insideGuide && detectedConfidence >= 0.62f &&
@@ -581,8 +661,9 @@ class ScannerActivity : AppCompatActivity() {
         if (vw == 0 || vh == 0) return false
         for (i in 0 until 4) {
             val p = analysisToView(q[i * 2], q[i * 2 + 1], vw, vh)
-            if (p[0] < vw * 0.02f || p[0] > vw * 0.98f ||
-                p[1] < vh * 0.08f || p[1] > vh * 0.70f) return false
+            val bottomLimit = if (mode == "id" || mode == "passport") 0.56f else 0.78f
+            if (p[0] < vw * 0.015f || p[0] > vw * 0.985f ||
+                p[1] < vh * 0.06f || p[1] > vh * bottomLimit) return false
         }
         return true
     }
@@ -753,48 +834,135 @@ class ScannerActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    /** Guide frame + animated scan line, drawn above the preview. */
+    /**
+     * Live document outline. The fixed guide frame is drawn ONLY for ID
+     * card and passport modes (user request); document/book/QR show just
+     * the moving live outline with corner brackets, soft fill and a scan
+     * sweep clipped inside the quad. Displayed corners are interpolated
+     * every frame so the outline glides and fades instead of jumping.
+     */
     private inner class GuideView(context: android.content.Context) : View(context) {
-        private val paint = android.graphics.Paint().apply {
-            color = Color.argb(235, 255, 255, 255)
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = dp(3).toFloat()
-            isAntiAlias = true
-        }
-        private val linePaint = android.graphics.Paint().apply {
-            color = Color.rgb(37, 99, 235)
-            strokeWidth = dp(3).toFloat()
-            isAntiAlias = true
-        }
         private var phase = 0f
+        private var shown: FloatArray? = null
+        private var shownAlpha = 0f
+
+        private fun stateColor(): Int = when (detectionState) {
+            "ready", "confident" -> Color.rgb(34, 197, 94)
+            "weak", "out", "far" -> Color.rgb(245, 158, 11)
+            else -> Color.rgb(56, 189, 248)
+        }
+
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
-            val left = width * 0.07f
-            val right = width * 0.93f
-            val top = height * 0.16f
-            val bottom = when (mode) {
-                "qr" -> height * 0.52f
-                "id", "passport", "book" -> height * 0.50f
-                else -> height * 0.60f
+            phase = (phase + 0.006f) % 1f
+            val fixedFrame = mode == "id" || mode == "passport"
+            if (fixedFrame) drawFixedFrame(canvas)
+
+            val target = detectedQuad
+            if (target != null) {
+                val cur = shown
+                shown = if (cur == null) target.copyOf()
+                    else FloatArray(8) { cur[it] + (target[it] - cur[it]) * 0.35f }
+                shownAlpha = minOf(1f, shownAlpha + 0.18f)
+            } else {
+                shownAlpha = maxOf(0f, shownAlpha - 0.12f)
+                if (shownAlpha == 0f) shown = null
             }
-            canvas.drawRoundRect(left, top, right, bottom, dp(18).toFloat(), dp(18).toFloat(), paint)
-            phase = (phase + 0.008f) % 1f
-            val y = top + (bottom - top) * phase
-            canvas.drawLine(left + dp(14), y, right - dp(14), y, linePaint)
-            detectedQuad?.let { q ->
+            val q = shown
+            if (q != null && shownAlpha > 0.02f && mode != "qr") {
+                val pts = Array(4) { analysisToView(q[it * 2], q[it * 2 + 1], width, height) }
                 val path = android.graphics.Path()
-                for (i in 0 until 4) {
-                    val p = analysisToView(q[i * 2], q[i * 2 + 1], width, height)
-                    if (i == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[0], p[1])
-                }
+                pts.forEachIndexed { i, p -> if (i == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[0], p[1]) }
                 path.close()
+                val color = stateColor()
+                val a = shownAlpha
+                // soft fill
                 canvas.drawPath(path, android.graphics.Paint().apply {
-                    color = if (detectedConfidence >= 0.62f) Color.argb(60, 34, 197, 94) else Color.argb(45, 245, 158, 11); style = android.graphics.Paint.Style.FILL })
+                    this.color = Color.argb((52 * a).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+                    style = android.graphics.Paint.Style.FILL; isAntiAlias = true })
+                // scan sweep clipped inside the quad
+                canvas.save()
+                canvas.clipPath(path)
+                val minY = pts.minOf { it[1] }; val maxY = pts.maxOf { it[1] }
+                val sweepY = minY + (maxY - minY) * phase
+                val sweep = android.graphics.Paint().apply {
+                    shader = android.graphics.LinearGradient(
+                        0f, sweepY - dp(26), 0f, sweepY + dp(26),
+                        intArrayOf(Color.TRANSPARENT,
+                            Color.argb((120 * a).toInt(), Color.red(color), Color.green(color), Color.blue(color)),
+                            Color.TRANSPARENT),
+                        null, android.graphics.Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, sweepY - dp(26), width.toFloat(), sweepY + dp(26), sweep)
+                canvas.restore()
+                // outline
+                val pulse = if (detectionState == "ready")
+                    1f + 0.25f * kotlin.math.sin(phase * 6.283f * 3f) else 1f
                 canvas.drawPath(path, android.graphics.Paint().apply {
-                    color = if (detectedConfidence >= 0.62f) Color.rgb(34, 197, 94) else Color.rgb(245, 158, 11); style = android.graphics.Paint.Style.STROKE
-                    strokeWidth = dp(4).toFloat(); isAntiAlias = true })
+                    this.color = Color.argb((235 * a).toInt(), Color.red(color), Color.green(color), Color.blue(color))
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = dp(3).toFloat() * pulse; isAntiAlias = true
+                    strokeJoin = android.graphics.Paint.Join.ROUND })
+                // corner brackets
+                val bracket = android.graphics.Paint().apply {
+                    this.color = Color.argb((255 * a).toInt(), 255, 255, 255)
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = dp(5).toFloat(); isAntiAlias = true
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                }
+                for (i in 0 until 4) {
+                    val c = pts[i]; val prev = pts[(i + 3) % 4]; val next = pts[(i + 1) % 4]
+                    fun toward(t: FloatArray, f: Float) = floatArrayOf(
+                        c[0] + (t[0] - c[0]) * f, c[1] + (t[1] - c[1]) * f)
+                    val a1 = toward(prev, 0.16f); val a2 = toward(next, 0.16f)
+                    canvas.drawLine(a1[0], a1[1], c[0], c[1], bracket)
+                    canvas.drawLine(c[0], c[1], a2[0], a2[1], bracket)
+                }
             }
-            postInvalidateDelayed(40)
+            postInvalidateDelayed(33)
+        }
+
+        private fun drawFixedFrame(canvas: android.graphics.Canvas) {
+            val left = width * 0.07f; val right = width * 0.93f
+            val top = height * 0.20f
+            val bottom = if (mode == "passport") height * 0.50f else height * 0.46f
+            // dim outside the frame
+            val dim = android.graphics.Path().apply {
+                addRect(0f, 0f, width.toFloat(), height.toFloat(), android.graphics.Path.Direction.CW)
+                addRoundRect(left, top, right, bottom, dp(20).toFloat(), dp(20).toFloat(),
+                    android.graphics.Path.Direction.CCW)
+                fillType = android.graphics.Path.FillType.EVEN_ODD
+            }
+            canvas.drawPath(dim, android.graphics.Paint().apply {
+                color = Color.argb(110, 3, 6, 12); style = android.graphics.Paint.Style.FILL })
+            canvas.drawRoundRect(left, top, right, bottom, dp(20).toFloat(), dp(20).toFloat(),
+                android.graphics.Paint().apply {
+                    color = Color.argb(220, 255, 255, 255)
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = dp(2).toFloat(); isAntiAlias = true })
+            // bold corner brackets on the frame
+            val len = dp(34).toFloat()
+            val bp = android.graphics.Paint().apply {
+                color = Color.rgb(56, 189, 248); style = android.graphics.Paint.Style.STROKE
+                strokeWidth = dp(5).toFloat(); isAntiAlias = true
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+            val corners = arrayOf(
+                floatArrayOf(left, top, 1f, 1f), floatArrayOf(right, top, -1f, 1f),
+                floatArrayOf(right, bottom, -1f, -1f), floatArrayOf(left, bottom, 1f, -1f))
+            for (c in corners) {
+                canvas.drawLine(c[0], c[1] + c[3] * len, c[0], c[1], bp)
+                canvas.drawLine(c[0], c[1], c[0] + c[2] * len, c[1], bp)
+            }
+            // gentle scan sweep inside frame when nothing detected yet
+            if (detectedQuad == null) {
+                val y = top + (bottom - top) * phase
+                canvas.drawLine(left + dp(16), y, right - dp(16), y,
+                    android.graphics.Paint().apply {
+                        color = Color.argb(170, 56, 189, 248)
+                        strokeWidth = dp(3).toFloat(); isAntiAlias = true
+                        strokeCap = android.graphics.Paint.Cap.ROUND })
+            }
         }
     }
 }
