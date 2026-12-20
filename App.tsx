@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.4.1';
+const APP_VERSION = '4.5';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -660,8 +660,11 @@ export default function App() {
   }, [hydrated, docs, folders, colorTheme, appearance, ocrLang, aiMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
 
   useEffect(() => {
-    fade.setValue(0);
-    Animated.timing(fade, {toValue: 1, duration: 260, useNativeDriver: true}).start();
+    // Soft partial fade only: resetting to full transparency on every
+    // screen change read as a flicker/split when returning from the
+    // native camera or review.
+    fade.setValue(0.35);
+    Animated.timing(fade, {toValue: 1, duration: 180, useNativeDriver: true}).start();
   }, [screen, fade]);
 
   const current = docs.find(d => d.id === currentId) || null;

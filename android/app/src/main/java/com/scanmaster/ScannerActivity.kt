@@ -620,7 +620,7 @@ class ScannerActivity : AppCompatActivity() {
     private fun onClose() {
         if (pages.isEmpty()) {
             setResult(Activity.RESULT_CANCELED)
-            finish()
+            finishClean()
             return
         }
         AlertDialog.Builder(this)
@@ -628,7 +628,7 @@ class ScannerActivity : AppCompatActivity() {
             .setMessage("تحفظهم ولا تتجاهلهم؟")
             .setPositiveButton("حفظ وإكمال") { _, _ -> finishWithPages() }
             .setNegativeButton("تجاهل") { _, _ ->
-                setResult(Activity.RESULT_CANCELED); finish()
+                setResult(Activity.RESULT_CANCELED); finishClean()
             }
             .setNeutralButton("إلغاء", null)
             .show()
@@ -1131,7 +1131,11 @@ class ScannerActivity : AppCompatActivity() {
             }
             reviewThumbs.addView(iv)
         }
-        reviewOverlay.visibility = View.VISIBLE
+        if (reviewOverlay.visibility != View.VISIBLE) {
+            reviewOverlay.alpha = 0f
+            reviewOverlay.visibility = View.VISIBLE
+            reviewOverlay.animate().alpha(1f).setDuration(160).start()
+        }
     }
 
     private fun editReview(action: String) {
@@ -1159,6 +1163,13 @@ class ScannerActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /** Finish without slide/split transition flicker (v4.5). */
+    private fun finishClean() {
+        finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
     }
 
     private fun pagesJson(): String {
@@ -1192,7 +1203,7 @@ class ScannerActivity : AppCompatActivity() {
     private fun finishWithPages() {
         if (pages.isEmpty()) { toast("امسح صفحة الأول"); return }
         setResult(Activity.RESULT_OK, resultIntent("pages"))
-        finish()
+        finishClean()
     }
 
     /**
@@ -1202,7 +1213,7 @@ class ScannerActivity : AppCompatActivity() {
      */
     private fun finishWithAction(action: String) {
         setResult(Activity.RESULT_OK, resultIntent(action))
-        finish()
+        finishClean()
     }
 
     private fun finishWithQr(value: String) {
@@ -1210,7 +1221,7 @@ class ScannerActivity : AppCompatActivity() {
             putExtra("mode", "qr")
             putExtra("qr", value)
         })
-        finish()
+        finishClean()
     }
 
     override fun onDestroy() {

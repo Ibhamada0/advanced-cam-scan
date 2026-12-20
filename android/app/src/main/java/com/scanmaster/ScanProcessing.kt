@@ -48,10 +48,27 @@ object ScanProcessing {
         val full = detectWithConfidence(loadBitmap(upright.absolutePath, 900))
         var flat = full.quad
         var detected = full.detected
-        if (liveQuad != null && liveQuad.size == 8 && liveConfidence >= 0.55f &&
-            (!detected || liveConfidence > full.confidence + 0.05f)) {
-            flat = mapLiveQuad(liveQuad, liveAspect, upright.absolutePath)
+        val mappedLive = if (liveQuad != null && liveQuad.size == 8 &&
+            liveConfidence >= 0.55f) {
+            mapLiveQuad(liveQuad, liveAspect, upright.absolutePath)
+        } else null
+        if (mappedLive != null) {
+            // The green outline the user saw is authoritative: full-frame
+            // SA24 re-detection may expand past it into a dark laptop/desk
+            // rim (v4.4.1 review pages kept dark top/right edges), so the
+            // final quad is reconciled against the live quad and never
+            // allowed to grow materially beyond it.
+            flat = if (detected) {
+                reconcileQuad(full.quad, mappedLive, full.confidence, liveConfidence)
+            } else {
+                insetQuad(mappedLive, 0.004f)
+            }
             detected = true
+        } else if (detected) {
+            // AI quads carry no inset (the classical engine insets 0.2%);
+            // a small safe inner crop removes any background rim without
+            // eating page content (document margins are far wider).
+            flat = insetQuad(full.quad, 0.007f)
         }
         var finalPath = upright.absolutePath
         if (detected && mode != "qr") {
@@ -68,6 +85,61 @@ object ScanProcessing {
         }
         if (!detected) bakeOrientation(context, File(finalPath), forcePortrait)
         return Processed(finalPath, upright.absolutePath, flat, detected)
+    }
+
+    private fun quadArea(q: FloatArray): Float {
+        var area2 = 0f
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            area2 += q[i * 2] * q[j * 2 + 1] - q[j * 2] * q[i * 2 + 1]
+        }
+        return kotlin.math.abs(area2) / 2f
+    }
+
+    /** Pull every corner [fraction] of the way toward the centroid. */
+    private fun insetQuad(q: FloatArray, fraction: Float): FloatArray {
+        var cx = 0f; var cy = 0f
+        for (i in 0 until 4) { cx += q[i * 2]; cy += q[i * 2 + 1] }
+        cx /= 4f; cy /= 4f
+        return FloatArray(8) { i ->
+            val c = if (i % 2 == 0) cx else cy
+            (q[i] + (c - q[i]) * fraction).coerceIn(0f, 1f)
+        }
+    }
+
+    /**
+     * Reconcile the final full-frame quad with the confident live outline.
+     * Both are TL/TR/BR/BL in full-capture coordinates. When the final quad
+     * expands beyond the live one (dark background rim), shrinks onto the
+     * text block, or disagrees strongly, the live outline the user saw
+     * wins. When they agree, blend toward the final model by confidence,
+     * then inset slightly so no rim survives.
+     */
+    private fun reconcileQuad(
+        finalQuad: FloatArray, liveQuad: FloatArray,
+        finalConfidence: Float, liveConfidence: Float
+    ): FloatArray {
+        val liveArea = quadArea(liveQuad)
+        val finalArea = quadArea(finalQuad)
+        if (liveArea <= 0f || finalArea <= 0f) return insetQuad(liveQuad, 0.004f)
+        var meanDiff = 0f
+        for (i in 0 until 8) meanDiff += kotlin.math.abs(finalQuad[i] - liveQuad[i])
+        meanDiff /= 8f
+        val areaRatio = finalArea / liveArea
+        if (areaRatio > 1.025f || areaRatio < 0.80f || meanDiff > 0.035f) {
+            return insetQuad(liveQuad, 0.004f)
+        }
+        val finalWeight = (0.25f + (finalConfidence - liveConfidence))
+            .coerceIn(0.15f, 0.45f)
+        val blended = FloatArray(8) {
+            liveQuad[it] + (finalQuad[it] - liveQuad[it]) * finalWeight
+        }
+        // Even a blended quad must not end up wider than the live outline.
+        return if (quadArea(blended) > liveArea * 1.01f) {
+            insetQuad(liveQuad, 0.004f)
+        } else {
+            insetQuad(blended, 0.007f)
+        }
     }
 
     /** Map normalized analysis-frame quad into full-capture coordinates. */

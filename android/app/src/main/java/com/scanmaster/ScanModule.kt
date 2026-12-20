@@ -342,6 +342,9 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             putExtra("batch", batch)
         }
         activity.startActivityForResult(intent, REQ_SCANNER)
+        // No slide/split transition between home and camera (v4.5 flicker fix).
+        @Suppress("DEPRECATION")
+        activity.overridePendingTransition(0, 0)
     }
 
     /**
