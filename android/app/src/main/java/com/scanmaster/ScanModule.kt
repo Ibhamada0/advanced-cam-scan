@@ -239,6 +239,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                                     val f = File(dir, "pdf_${System.currentTimeMillis()}_$i.jpg")
                                     FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
                                     bmp.recycle()
+                                    autoOrientFile(f)
                                     out.pushString(f.absolutePath)
                                 }
                             }
@@ -269,7 +270,13 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                             bmp.recycle()
                         }
                     }
-                    if (f.exists() && f.length() > 0) out.pushString(f.absolutePath)
+                    if (f.exists() && f.length() > 0) {
+                        // EXIF alone is not enough: scanner/gallery files often carry
+                        // sideways or upside-down pixels with normal EXIF, so verify
+                        // the actual text direction and straighten the page.
+                        autoOrientFile(f)
+                        out.pushString(f.absolutePath)
+                    }
                 }
                 promise.resolve(out)
             } catch (e: Exception) {
@@ -465,6 +472,67 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         val f = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
         FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
         return f.absolutePath
+    }
+
+    private fun rotateBitmap(src: Bitmap, degrees: Int): Bitmap {
+        if (degrees % 360 == 0) return src
+        val m = Matrix().apply { postRotate(degrees.toFloat()) }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+    }
+
+    /**
+     * Detect the rotation (0/90/180/270) that makes the page text upright by
+     * OCR-scoring each direction with Tesseract (Arabic + English). Returns 0
+     * when the page already reads upright or no clear text is found, so
+     * photos and landscape documents are never flipped on a guess.
+     */
+    private fun detectTextRotation(sample: Bitmap): Int {
+        val tess = TessBaseAPI()
+        try {
+            if (!tess.init(ensureTessData(), "ara+eng")) return 0
+            tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+            fun score(rotation: Int): Triple<Double, Int, Int> {
+                val img = rotateBitmap(sample, rotation)
+                tess.setImage(img)
+                val text = tess.utF8Text ?: ""
+                val letters = text.count { it.isLetter() }
+                val conf = try { tess.meanConfidence() } catch (e: Exception) { 0 }
+                if (img !== sample) img.recycle()
+                val value = conf * (1.0 + kotlin.math.ln(1.0 + letters)) + letters * 0.5
+                return Triple(value, letters, conf)
+            }
+            val upright = score(0)
+            // Fast path: page already reads well upright — do not touch it.
+            if (upright.second >= 15 && upright.third >= 50) return 0
+            var bestRotation = 0
+            var best = upright
+            for (rotation in intArrayOf(90, 180, 270)) {
+                val candidate = score(rotation)
+                if (candidate.first > best.first) { best = candidate; bestRotation = rotation }
+            }
+            return if (bestRotation != 0 && best.second >= 8 &&
+                best.first > upright.first * 1.18) bestRotation else 0
+        } catch (e: Exception) {
+            return 0
+        } finally {
+            try { tess.recycle() } catch (e: Exception) { /* ignore */ }
+        }
+    }
+
+    /** Straighten a scanned/imported page in place when its text is sideways or upside down. */
+    private fun autoOrientFile(file: File) {
+        try {
+            if (!file.exists() || file.length() == 0L) return
+            val sample = loadBitmap(file.absolutePath, 1100)
+            val rotation = detectTextRotation(sample)
+            sample.recycle()
+            if (rotation == 0) return
+            val full = loadBitmap(file.absolutePath, 6000)
+            val rotated = rotateBitmap(full, rotation)
+            FileOutputStream(file).use { rotated.compress(Bitmap.CompressFormat.JPEG, 97, it) }
+            if (rotated !== full) rotated.recycle()
+            full.recycle()
+        } catch (e: Exception) { /* keep the original page untouched on any failure */ }
     }
 
     private fun matrixFilter(src: Bitmap, cm: ColorMatrix): Bitmap {
