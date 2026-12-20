@@ -79,11 +79,17 @@ class ScannerActivity : AppCompatActivity() {
 
     private data class Page(
         var path: String,
+        // Full uncropped capture: only the corner editor may use it.
         val originalPath: String,
         val corners: FloatArray,
         val detected: Boolean = true,
         val mode: String,
-        val enhance: Boolean
+        val enhance: Boolean,
+        // Cropped, unfiltered page. Filters are a non-destructive layer
+        // on top of this; switching back to "original" must return here,
+        // never to the full uncropped capture (v4.7.1 crop-loss fix).
+        var basePath: String = path,
+        var filter: String = "original"
     )
 
     private data class UiMode(
@@ -1050,8 +1056,9 @@ class ScannerActivity : AppCompatActivity() {
                     }
                     // Perspective crop on the full-resolution capture; the
                     // detector re-runs there so the crop is cleaner than the
-                    // live outline. Enhance (if on) is applied on top while
-                    // originalPath keeps the untouched cropped page.
+                    // live outline. Enhance (if on) is a filter layer on top
+                    // of the cropped basePath; originalPath is the full
+                    // uncropped capture kept only for corner re-editing.
                     val processed = ScanProcessing.process(
                         this@ScannerActivity, file.absolutePath, captureModeAtCapture,
                         liveQuadAtCapture, liveConfAtCapture, liveAspectAtCapture)
@@ -1063,7 +1070,9 @@ class ScannerActivity : AppCompatActivity() {
                         stableCount = 0; stableSince = 0L
                         pages.add(Page(finalPath, processed.originalPath,
                             processed.corners, processed.detected,
-                            modeAtCapture, enhanceAtCapture))
+                            modeAtCapture, enhanceAtCapture,
+                            basePath = processed.path,
+                            filter = if (enhanceAtCapture) "magic" else "original"))
                         refreshUi()
                         when {
                             !processed.detected && captureModeAtCapture != "qr" -> {
@@ -1145,12 +1154,24 @@ class ScannerActivity : AppCompatActivity() {
         progress.visibility = View.VISIBLE
         executor.execute {
             try {
-                page.path = when (action) {
-                    "rotate" -> ScanProcessing.rotateFile(this, page.path, 90)
-                    "magic" -> ScanProcessing.filterFile(this, page.path, "magic")
-                    "bw" -> ScanProcessing.filterFile(this, page.path, "bw")
-                    "original" -> page.originalPath
-                    else -> page.path
+                // Non-destructive layers: crop (basePath) is the base,
+                // the filter sits on top. Switching filters — including
+                // back to "original" — never touches the crop and never
+                // returns to the full uncropped capture.
+                when (action) {
+                    "rotate" -> {
+                        page.basePath = ScanProcessing.rotateFile(this, page.basePath, 90)
+                        page.path = if (page.filter == "original") page.basePath
+                            else ScanProcessing.filterFile(this, page.basePath, page.filter)
+                    }
+                    "magic", "bw" -> {
+                        page.path = ScanProcessing.filterFile(this, page.basePath, action)
+                        page.filter = action
+                    }
+                    "original" -> {
+                        page.path = page.basePath
+                        page.filter = "original"
+                    }
                 }
                 runOnUiThread {
                     busy = false; progress.visibility = View.GONE
@@ -1178,6 +1199,8 @@ class ScannerActivity : AppCompatActivity() {
             val obj = JSONObject()
             obj.put("path", p.path)
             obj.put("originalPath", p.originalPath)
+            obj.put("basePath", p.basePath)
+            obj.put("filter", p.filter)
             val corners = JSONArray()
             p.corners.forEach { corners.put(it.toDouble()) }
             obj.put("corners", corners)

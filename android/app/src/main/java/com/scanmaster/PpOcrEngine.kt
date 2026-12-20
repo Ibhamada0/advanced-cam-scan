@@ -97,10 +97,25 @@ object PpOcrEngine {
         }
     }
 
+    /** One OCR word with confidence and normalized page box (0..1). */
+    data class OcrWord(
+        val text: String,
+        val confidence: Float,
+        val x: Float, val y: Float, val w: Float, val h: Float
+    )
+
+    /** One OCR line in reading order with its words. */
+    data class OcrLine(val text: String, val confidence: Float, val words: List<OcrWord>)
+
+    // Word span inside a line crop: x fractions of the crop width.
+    private class WordSpan(val text: String, val x0: Float, val x1: Float)
+
     private class Line(
         val quad: FloatArray, // TL,TR,BR,BL in page pixels
         val text: String,
-        val arabic: Boolean
+        val arabic: Boolean,
+        val confidence: Float = 0f,
+        val wordSpans: List<WordSpan> = emptyList()
     ) {
         val left get() = min(quad[0], quad[6])
         val right get() = max(quad[2], quad[4])
@@ -115,19 +130,72 @@ object PpOcrEngine {
      * Returns null on any failure or empty result (caller falls back).
      */
     @Synchronized
+    private fun extractLines(bitmap: Bitmap, lang: String): List<Line>? {
+        val boxes = detectLines(bitmap) ?: return null
+        if (boxes.isEmpty()) return null
+        val lines = ArrayList<Line>()
+        for (quad in boxes) {
+            val crop = warpCrop(bitmap, quad) ?: continue
+            val line = recognizeLine(crop, quad, lang)
+            if (crop !== bitmap) crop.recycle()
+            if (line != null && line.text.isNotBlank()) lines.add(line)
+        }
+        if (lines.isEmpty()) return null
+        return readingOrder(lines)
+    }
+
+    /**
+     * Structured OCR: lines in reading order, each with word boxes
+     * (normalized 0..1, origin top-left) and confidence. Used for the
+     * searchable-PDF text layer and the word-by-word correction screen.
+     * Returns null on any failure (caller falls back).
+     */
+    @Synchronized
+    fun ocrStructured(bitmap: Bitmap, lang: String): List<OcrLine>? {
+        return try {
+            val ordered = extractLines(bitmap, lang) ?: return null
+            val pw = max(1, bitmap.width).toFloat()
+            val ph = max(1, bitmap.height).toFloat()
+            ordered.map { line ->
+                val words = if (line.wordSpans.isNotEmpty()) {
+                    line.wordSpans.map { span ->
+                        val wx = line.left + span.x0 * (line.right - line.left)
+                        val ww = max(0.004f, (span.x1 - span.x0)) * (line.right - line.left)
+                        OcrWord(
+                            span.text, line.confidence,
+                            (wx / pw).coerceIn(0f, 1f),
+                            (line.top / ph).coerceIn(0f, 1f),
+                            (ww / pw).coerceIn(0.004f, 1f),
+                            ((line.bottom - line.top) / ph).coerceIn(0.004f, 1f)
+                        )
+                    }
+                } else {
+                    // No spans recovered: distribute words across the line box.
+                    val parts = line.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    val rtl = line.arabic
+                    parts.mapIndexed { i, part ->
+                        val frac = if (parts.isEmpty()) 0f else i.toFloat() / parts.size
+                        val xFrac = if (rtl) 1f - frac - 1f / max(1, parts.size) else frac
+                        OcrWord(
+                            part, line.confidence,
+                            ((line.left + xFrac * (line.right - line.left)) / pw).coerceIn(0f, 1f),
+                            (line.top / ph).coerceIn(0f, 1f),
+                            (((line.right - line.left) / max(1, parts.size)) / pw).coerceIn(0.004f, 1f),
+                            ((line.bottom - line.top) / ph).coerceIn(0.004f, 1f)
+                        )
+                    }
+                }
+                OcrLine(line.text.trim(), line.confidence, words)
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    @Synchronized
     fun ocr(bitmap: Bitmap, lang: String): String? {
         return try {
-            val boxes = detectLines(bitmap) ?: return null
-            if (boxes.isEmpty()) return null
-            val lines = ArrayList<Line>()
-            for (quad in boxes) {
-                val crop = warpCrop(bitmap, quad) ?: continue
-                val line = recognizeLine(crop, quad, lang)
-                if (crop !== bitmap) crop.recycle()
-                if (line != null && line.text.isNotBlank()) lines.add(line)
-            }
-            if (lines.isEmpty()) return null
-            val ordered = readingOrder(lines)
+            val ordered = extractLines(bitmap, lang) ?: return null
             val sb = StringBuilder()
             var prev: Line? = null
             for (line in ordered) {
@@ -468,16 +536,17 @@ object PpOcrEngine {
      * keeping embedded digit/Latin runs readable, and merge digit/Latin
      * tokens from the English recognizer at their x-positions.
      */
-    private fun arabicLogical(ar: RecResult, en: RecResult?): String {
-        // Word tokens with x-centers from the Arabic pass (visual order).
-        data class Token(val text: String, val x: Float)
-        val tokens = ArrayList<Token>()
+    private fun arabicLogical(ar: RecResult, en: RecResult?): Pair<String, List<WordSpan>> {
+        // Word tokens with x spans from the Arabic pass (visual order).
+        val tokens = ArrayList<WordSpan>()
         var word = StringBuilder()
         var wordX = ArrayList<Float>()
         fun flush() {
             if (word.isNotEmpty()) {
                 // Reverse graphemes: Arabic letters were emitted reversed.
-                tokens.add(Token(word.toString().reversed(), wordX.average().toFloat()))
+                val x0 = (wordX.minOrNull() ?: 0f).coerceIn(0f, 1f)
+                val x1 = (wordX.maxOrNull() ?: 1f).coerceIn(0f, 1f)
+                tokens.add(WordSpan(word.toString().reversed(), min(x0, x1), max(x0, x1)))
                 word = StringBuilder(); wordX = ArrayList()
             }
         }
@@ -492,7 +561,9 @@ object PpOcrEngine {
             fun flushEn() {
                 val t = tok.toString()
                 if (t.any { it.isDigit() } || t.length >= 2) {
-                    tokens.add(Token(t, tokX.average().toFloat()))
+                    val x0 = (tokX.minOrNull() ?: 0f).coerceIn(0f, 1f)
+                    val x1 = (tokX.maxOrNull() ?: 1f).coerceIn(0f, 1f)
+                    tokens.add(WordSpan(t, min(x0, x1), max(x0, x1)))
                 }
                 tok = StringBuilder(); tokX = ArrayList()
             }
@@ -503,8 +574,35 @@ object PpOcrEngine {
             }
             flushEn()
         }
-        // RTL line: logical order is right-to-left by x position.
-        return tokens.sortedByDescending { it.x }.joinToString(" ") { it.text }
+        // RTL line: logical order is right-to-left by x position. Widen
+        // single-char spans a little so word boxes stay usable.
+        val ordered = tokens.sortedByDescending { (it.x0 + it.x1) / 2f }.map { span ->
+            if (span.x1 - span.x0 < 0.02f) {
+                WordSpan(span.text, (span.x0 - 0.01f).coerceAtLeast(0f),
+                    (span.x1 + 0.01f).coerceAtMost(1f))
+            } else span
+        }
+        return ordered.joinToString(" ") { it.text } to ordered
+    }
+
+    private fun englishSpans(en: RecResult): List<WordSpan> {
+        val spans = ArrayList<WordSpan>()
+        var word = StringBuilder()
+        var wordX = ArrayList<Float>()
+        fun flush() {
+            if (word.isNotEmpty()) {
+                val x0 = (wordX.minOrNull() ?: 0f).coerceIn(0f, 1f)
+                val x1 = (wordX.maxOrNull() ?: 1f).coerceIn(0f, 1f)
+                spans.add(WordSpan(word.toString(), min(x0, x1),
+                    max(max(x0, x1), min(x0, x1) + 0.02f).coerceAtMost(1f)))
+                word = StringBuilder(); wordX = ArrayList()
+            }
+        }
+        for ((i, c) in en.text.withIndex()) {
+            if (c == ' ') flush() else { word.append(c); wordX.add(en.charX.getOrElse(i) { 0.5f }) }
+        }
+        flush()
+        return spans
     }
 
     private fun recognizeLine(crop: Bitmap, quad: FloatArray, lang: String): Line? {
@@ -519,16 +617,19 @@ object PpOcrEngine {
         val latinChars = enText.count { it.isLetter() && !isArabicChar(it) }
         return when {
             wantAr && arabicChars >= 2 && arabicChars >= latinChars -> {
-                val text = arabicLogical(ar!!, en)
-                if (text.isBlank()) null else Line(quad, text, true)
+                val (text, spans) = arabicLogical(ar!!, en)
+                if (text.isBlank()) null
+                else Line(quad, text, true, ar.confidence.coerceIn(0f, 1f), spans)
             }
             wantEn && enText.isNotEmpty() && (en?.confidence ?: 0f) >= 0.45f ->
-                Line(quad, enText, false)
+                Line(quad, enText, false, en!!.confidence.coerceIn(0f, 1f), englishSpans(en))
             wantAr && arText.isNotBlank() -> {
-                val text = arabicLogical(ar!!, en)
-                if (text.isBlank()) null else Line(quad, text, true)
+                val (text, spans) = arabicLogical(ar!!, en)
+                if (text.isBlank()) null
+                else Line(quad, text, true, ar.confidence.coerceIn(0f, 1f), spans)
             }
-            enText.isNotEmpty() -> Line(quad, enText, false)
+            enText.isNotEmpty() && en != null ->
+                Line(quad, enText, false, en.confidence.coerceIn(0f, 1f), englishSpans(en))
             else -> null
         }
     }

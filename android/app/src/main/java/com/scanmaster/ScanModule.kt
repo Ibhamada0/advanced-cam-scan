@@ -210,9 +210,33 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
 
     override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
         val promise = pendingPromise ?: return
-        if (requestCode != REQ_SCAN && requestCode != REQ_PICK && requestCode != REQ_PICK_PDF && requestCode != REQ_SCANNER) return
+        if (requestCode != REQ_SCAN && requestCode != REQ_PICK && requestCode != REQ_PICK_PDF && requestCode != REQ_SCANNER && requestCode != REQ_FOLDER) return
         pendingPromise = null
         val kind = pendingKind; pendingKind = null
+        if (kind == "folder") {
+            val out = Arguments.createMap()
+            val uri = data?.data
+            if (resultCode == Activity.RESULT_OK && uri != null) {
+                try {
+                    val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    reactContext.contentResolver.takePersistableUriPermission(uri, flags)
+                    val docId = android.provider.DocumentsContract.getTreeDocumentId(uri)
+                    val name = docId.substringAfterLast(':').substringAfterLast('/')
+                        .ifBlank { "مجلد الحفظ" }
+                    SyncScan.saveFolder(reactContext, uri, name)
+                    out.putString("uri", uri.toString())
+                    out.putString("name", name)
+                } catch (t: Throwable) {
+                    promise.reject("FOLDER_FAILED", t.message, t as? Exception)
+                    return
+                }
+            } else {
+                out.putString("uri", ""); out.putString("name", "")
+            }
+            promise.resolve(out)
+            return
+        }
         if (kind == "scanner") {
             val out = Arguments.createMap()
             if (resultCode == Activity.RESULT_OK && data != null) {
@@ -231,6 +255,8 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                         val page = Arguments.createMap()
                         page.putString("path", o.optString("path"))
                         page.putString("originalPath", o.optString("originalPath"))
+                        page.putString("basePath", o.optString("basePath", o.optString("path")))
+                        page.putString("filter", o.optString("filter", "original"))
                         val corners = Arguments.createArray()
                         val cj = o.optJSONArray("corners")
                         if (cj != null) for (j in 0 until cj.length()) corners.pushDouble(cj.optDouble(j))
@@ -1835,10 +1861,374 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     }
 
 
+    // ---------- v4.8: searchable PDF, OCR correction, WebDAV/Inbox, eSCL ----------
+
+    /**
+     * Structured OCR for one page as JSON:
+     * {text, lines:[{text, confidence, words:[{t,c,x,y,w,h}]}]}
+     * PP-OCRv5 word boxes when available; otherwise fallback engines give
+     * plain text split into words stacked at the top (still correctable).
+     */
+    @ReactMethod
+    fun ocrStructured(path: String, lang: String, promise: Promise) {
+        Thread {
+            try {
+                var lines: List<PpOcrEngine.OcrLine>? = null
+                try {
+                    PpOcrEngine.init(reactContext)
+                    val bmp = loadBitmap(path, 2600)
+                    lines = PpOcrEngine.ocrStructured(bmp, lang)
+                } catch (t: Throwable) {
+                    lines = null
+                }
+                val root = org.json.JSONObject()
+                if (!lines.isNullOrEmpty()) {
+                    val linesArr = org.json.JSONArray()
+                    val textSb = StringBuilder()
+                    for (line in lines) {
+                        val lo = org.json.JSONObject()
+                        lo.put("text", line.text)
+                        lo.put("confidence", line.confidence.toDouble())
+                        val wordsArr = org.json.JSONArray()
+                        for (w in line.words) {
+                            wordsArr.put(org.json.JSONObject()
+                                .put("t", w.text)
+                                .put("c", w.confidence.toDouble())
+                                .put("x", w.x.toDouble()).put("y", w.y.toDouble())
+                                .put("w", w.w.toDouble()).put("h", w.h.toDouble()))
+                        }
+                        lo.put("words", wordsArr)
+                        linesArr.put(lo)
+                        if (textSb.isNotEmpty()) textSb.append("\n")
+                        textSb.append(line.text)
+                    }
+                    root.put("text", textSb.toString())
+                    root.put("lines", linesArr)
+                    root.put("engine", "ppocr")
+                } else {
+                    val text = runOcr(path, lang)
+                    root.put("text", text)
+                    root.put("lines", plainTextLinesJson(text))
+                    root.put("engine", "fallback")
+                }
+                promise.resolve(root.toString())
+            } catch (t: Throwable) {
+                promise.reject("OCR_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    /** Plain text -> synthetic line/word boxes (fallback OCR engines). */
+    private fun plainTextLinesJson(text: String): org.json.JSONArray {
+        val linesArr = org.json.JSONArray()
+        val rawLines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val lineH = if (rawLines.isEmpty()) 0.03 else min(0.04, 0.9 / rawLines.size)
+        rawLines.forEachIndexed { li, lineText ->
+            val words = lineText.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val rtl = lineText.any { it.code in 0x0600..0x06FF }
+            val wordsArr = org.json.JSONArray()
+            words.forEachIndexed { wi, word ->
+                val frac = if (words.isEmpty()) 0.0 else wi.toDouble() / words.size
+                val x = if (rtl) 1.0 - frac - 1.0 / max(1, words.size) else frac
+                wordsArr.put(org.json.JSONObject()
+                    .put("t", word).put("c", 0.5)
+                    .put("x", x.coerceIn(0.0, 0.98))
+                    .put("y", (0.03 + li * lineH).coerceIn(0.0, 0.96))
+                    .put("w", (1.0 / max(1, words.size)).coerceIn(0.01, 1.0))
+                    .put("h", lineH))
+            }
+            linesArr.put(org.json.JSONObject()
+                .put("text", lineText).put("confidence", 0.5).put("words", wordsArr))
+        }
+        return linesArr
+    }
+
+    /**
+     * Searchable PDF (invisible OCR text layer over the page image) with
+     * optional real AES-128 password encryption.
+     * [correctedJson]: "" or JSON array per page:
+     *   [{text, words:[{t,c,x,y,w,h}]}] — user-corrected OCR wins over a
+     *   fresh OCR pass. When [searchable] is false and no password is set
+     *   this still produces a clean image PDF through the same writer.
+     */
+    @ReactMethod
+    fun makeSearchablePdf(
+        paths: ReadableArray, name: String, pageSize: String, quality: String,
+        orientation: String, marginMm: Double, watermark: String,
+        searchable: Boolean, password: String, correctedJson: String,
+        lang: String, promise: Promise
+    ) {
+        Thread {
+            try {
+                val corrected: org.json.JSONArray? = try {
+                    if (correctedJson.isBlank()) null else org.json.JSONArray(correctedJson)
+                } catch (t: Throwable) { null }
+                val maxDim = when (quality.lowercase(Locale.US)) {
+                    "small" -> 1050; "medium" -> 1550; else -> 2300
+                }
+                val jpegQuality = when (quality.lowercase(Locale.US)) {
+                    "small" -> 68; "medium" -> 82; else -> 92
+                }
+                val pages = ArrayList<PdfExport.Page>()
+                val bitmaps = ArrayList<Bitmap>()
+                for (i in 0 until paths.size()) {
+                    val path = paths.getString(i) ?: continue
+                    var bmp = loadBitmap(path, maxDim)
+                    bitmaps.add(bmp)
+                    val landscape = orientation == "landscape" ||
+                        (orientation == "auto" && bmp.width > bmp.height)
+                    val (pageW, pageH) = pageDimensions(pageSize, landscape)
+                    var words: List<PdfExport.Word> = emptyList()
+                    if (searchable) {
+                        val correctedPage = corrected?.optJSONObject(i)
+                        val correctedWords = correctedPage?.optJSONArray("words")
+                        if (correctedWords != null && correctedWords.length() > 0) {
+                            val list = ArrayList<PdfExport.Word>()
+                            for (j in 0 until correctedWords.length()) {
+                                val w = correctedWords.optJSONObject(j) ?: continue
+                                val t = w.optString("t")
+                                if (t.isBlank()) continue
+                                list.add(PdfExport.Word(
+                                    t, w.optDouble("c", 1.0).toFloat(),
+                                    w.optDouble("x", 0.0).toFloat(),
+                                    w.optDouble("y", 0.0).toFloat(),
+                                    w.optDouble("w", 0.05).toFloat(),
+                                    w.optDouble("h", 0.02).toFloat()
+                                ))
+                            }
+                            words = list
+                        } else if (correctedPage != null &&
+                            correctedPage.optString("text").isNotBlank()) {
+                            words = wordsFromPlainText(correctedPage.optString("text"))
+                        } else {
+                            words = ocrWordsForPage(path, bmp, lang)
+                        }
+                    }
+                    pages.add(PdfExport.Page(
+                        bmp, words, pageW, pageH,
+                        (marginMm.coerceIn(0.0, 30.0) * 72.0 / 25.4).toFloat()
+                    ))
+                }
+                val dir = File(reactContext.filesDir, "pdfs").apply { mkdirs() }
+                val out = File(dir, "${safeName(name)}.pdf")
+                PdfExport.write(
+                    reactContext, pages, name, watermark, password, jpegQuality, out
+                )
+                for (b in bitmaps) try { b.recycle() } catch (t: Throwable) {}
+                promise.resolve(out.absolutePath)
+            } catch (t: Throwable) {
+                promise.reject("PDF_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    private fun wordsFromPlainText(text: String): List<PdfExport.Word> {
+        val out = ArrayList<PdfExport.Word>()
+        val lines = plainTextLinesJson(text)
+        for (i in 0 until lines.length()) {
+            val words = lines.optJSONObject(i)?.optJSONArray("words") ?: continue
+            for (j in 0 until words.length()) {
+                val w = words.optJSONObject(j) ?: continue
+                out.add(PdfExport.Word(
+                    w.optString("t"), 0.5f,
+                    w.optDouble("x").toFloat(), w.optDouble("y").toFloat(),
+                    w.optDouble("w").toFloat(), w.optDouble("h").toFloat()
+                ))
+            }
+        }
+        return out
+    }
+
+    private fun ocrWordsForPage(path: String, bmp: Bitmap, lang: String): List<PdfExport.Word> {
+        try {
+            PpOcrEngine.init(reactContext)
+            val lines = PpOcrEngine.ocrStructured(bmp, lang)
+            if (!lines.isNullOrEmpty()) {
+                return lines.flatMap { line ->
+                    line.words.map { w ->
+                        PdfExport.Word(w.text, w.confidence, w.x, w.y, w.w, w.h)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            // fall through to plain-text OCR
+        }
+        return try {
+            wordsFromPlainText(runOcr(path, lang))
+        } catch (t: Throwable) {
+            emptyList()
+        }
+    }
+
+    // ---- WebDAV ----
+    @ReactMethod
+    fun webDavInfo(promise: Promise) {
+        try { promise.resolve(SyncScan.webDavInfo(reactContext).toString()) }
+        catch (t: Throwable) { promise.reject("WEBDAV_FAILED", t.message, t as? Exception) }
+    }
+
+    @ReactMethod
+    fun webDavSave(url: String, user: String, password: String, promise: Promise) {
+        Thread {
+            try {
+                SyncScan.saveWebDav(reactContext, url, user, password)
+                promise.resolve(SyncScan.webDavInfo(reactContext).toString())
+            } catch (t: Throwable) {
+                promise.reject("WEBDAV_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun webDavClear(promise: Promise) {
+        try {
+            SyncScan.clearWebDav(reactContext)
+            promise.resolve(true)
+        } catch (t: Throwable) { promise.reject("WEBDAV_FAILED", t.message, t as? Exception) }
+    }
+
+    @ReactMethod
+    fun webDavTest(url: String, user: String, password: String, promise: Promise) {
+        Thread {
+            try {
+                // Empty password field = use the securely stored one.
+                val pass = if (password.isNotEmpty()) password
+                    else SyncScan.webDavConfig(reactContext).third
+                promise.resolve(SyncScan.webDavTest(url, user, pass))
+            } catch (t: Throwable) {
+                promise.reject("WEBDAV_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun webDavUpload(path: String, name: String, mime: String, promise: Promise) {
+        Thread {
+            try {
+                promise.resolve(SyncScan.webDavUpload(reactContext, File(path), name, mime))
+            } catch (t: Throwable) {
+                promise.reject("WEBDAV_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    // ---- auto-save / Inbox folder ----
+    @ReactMethod
+    fun pickFolder(promise: Promise) {
+        val activity = currentActivity ?: run {
+            promise.reject("NO_ACTIVITY", "لا توجد شاشة نشطة"); return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        pendingPromise = promise; pendingKind = "folder"
+        activity.startActivityForResult(intent, REQ_FOLDER)
+    }
+
+    @ReactMethod
+    fun folderInfo(promise: Promise) {
+        try {
+            val info = SyncScan.folderInfo(reactContext)
+            Thread {
+                try {
+                    info.put("pending", SyncScan.inboxPendingCount(reactContext))
+                } catch (t: Throwable) {
+                    info.put("pending", 0)
+                }
+                promise.resolve(info.toString())
+            }.start()
+        } catch (t: Throwable) { promise.reject("FOLDER_FAILED", t.message, t as? Exception) }
+    }
+
+    @ReactMethod
+    fun clearFolder(promise: Promise) {
+        try {
+            SyncScan.clearFolder(reactContext)
+            promise.resolve(true)
+        } catch (t: Throwable) { promise.reject("FOLDER_FAILED", t.message, t as? Exception) }
+    }
+
+    @ReactMethod
+    fun saveToFolder(path: String, name: String, mime: String, promise: Promise) {
+        Thread {
+            try {
+                promise.resolve(SyncScan.saveToFolder(reactContext, File(path), name, mime))
+            } catch (t: Throwable) {
+                promise.reject("FOLDER_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun importInbox(promise: Promise) {
+        Thread {
+            try {
+                promise.resolve(SyncScan.importInbox(reactContext).toString())
+            } catch (t: Throwable) {
+                promise.reject("INBOX_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    // ---- eSCL / AirScan network scanner ----
+    @ReactMethod
+    fun esclDiscover(promise: Promise) {
+        Thread {
+            try {
+                val scanners = SyncScan.esclDiscover(reactContext)
+                val arr = org.json.JSONArray()
+                for (sc in scanners) {
+                    arr.put(org.json.JSONObject()
+                        .put("name", sc.name).put("baseUrl", sc.baseUrl))
+                }
+                promise.resolve(arr.toString())
+            } catch (t: Throwable) {
+                promise.reject("ESCL_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun esclCapabilities(baseOrHost: String, promise: Promise) {
+        Thread {
+            try {
+                val base = SyncScan.esclBaseFromHost(baseOrHost)
+                promise.resolve(SyncScan.esclCapabilities(base).toString())
+            } catch (t: Throwable) {
+                promise.reject("ESCL_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun esclScan(
+        baseUrl: String, source: String, resolution: Double,
+        colorMode: String, duplex: Boolean, promise: Promise
+    ) {
+        Thread {
+            try {
+                val pages = SyncScan.esclScan(
+                    reactContext, baseUrl, source, resolution.toInt(), colorMode, duplex
+                )
+                val out = Arguments.createArray()
+                for (p in pages) out.pushString(p)
+                promise.resolve(out)
+            } catch (t: Throwable) {
+                promise.reject("ESCL_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+
     companion object {
         private const val REQ_SCAN = 7301
         private const val REQ_PICK = 7302
         private const val REQ_PICK_PDF = 7303
         private const val REQ_SCANNER = 7304
+        private const val REQ_FOLDER = 7305
     }
 }

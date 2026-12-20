@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.7';
+const APP_VERSION = '4.8.0';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -86,7 +86,9 @@ function cleanNotes(body: string): string {
 }
 
 
-type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean};
+type OcrWord = {t: string; c: number; x: number; y: number; w: number; h: number; edited?: boolean};
+type OcrPageData = {text: string; words: OcrWord[]; correctedAt?: number};
+type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean; ocrPages?: (OcrPageData | null)[]};
 type Screen = 'home' | 'documents' | 'folders' | 'settings' | 'doc' | 'edit' | 'about' | 'tools' | 'account' | 'review';
 type ReviewAfter = 'pdf' | 'word' | 'ocr' | null;
 type Filter = 'original' | 'magic' | 'document' | 'enhance' | 'photo' | 'vivid' | 'warm' | 'cool' | 'gray' | 'bw' | 'sepia' | 'invert';
@@ -479,6 +481,36 @@ export default function App() {
   const [exportQuality, setExportQuality] = useState('high');
   const [exportOrientation, setExportOrientation] = useState('auto');
   const [docxImages, setDocxImages] = useState(true);
+  // v4.8: searchable PDF (default on), PDF password, simple one-tap mode,
+  // WebDAV sync + auto-save/Inbox folder, eSCL network scanner, OCR fix.
+  const [searchablePdf, setSearchablePdf] = useState(true);
+  const [exportSearchable, setExportSearchable] = useState(true);
+  const [exportPassword, setExportPassword] = useState('');
+  const [exportPassword2, setExportPassword2] = useState('');
+  const [simpleMode, setSimpleMode] = useState(false);
+  const [webDavAuto, setWebDavAuto] = useState(false);
+  const [autoSaveFolder, setAutoSaveFolder] = useState(false);
+  const [syncSheet, setSyncSheet] = useState<null | 'webdav' | 'folder' | 'escl'>(null);
+  const [davUrl, setDavUrl] = useState('');
+  const [davUser, setDavUser] = useState('');
+  const [davPass, setDavPass] = useState('');
+  const [davHasPass, setDavHasPass] = useState(false);
+  const [davBusy, setDavBusy] = useState('');
+  const [folderName, setFolderName] = useState('');
+  const [inboxPending, setInboxPending] = useState(0);
+  const [esclList, setEsclList] = useState<{name: string; baseUrl: string}[]>([]);
+  const [esclHost, setEsclHost] = useState('');
+  const [esclCaps, setEsclCaps] = useState<any | null>(null);
+  const [esclSource, setEsclSource] = useState('Platen');
+  const [esclDpi, setEsclDpi] = useState(300);
+  const [esclColor, setEsclColor] = useState('RGB24');
+  const [esclDuplex, setEsclDuplex] = useState(false);
+  const [esclBusy, setEsclBusy] = useState('');
+  const [ocrFixDoc, setOcrFixDoc] = useState<Doc | null>(null);
+  const [ocrFixPage, setOcrFixPage] = useState(0);
+  const [ocrFixData, setOcrFixData] = useState<(OcrPageData | null)[]>([]);
+  const [ocrFixBusy, setOcrFixBusy] = useState('');
+  const [wordEdit, setWordEdit] = useState<{page: number; index: number; text: string} | null>(null);
   const [barcodeResult, setBarcodeResult] = useState<any | null>(null);
   const [scanSheet, setScanSheet] = useState(false);
   const [batchFlow, setBatchFlow] = useState<{paths: string[]; paused: boolean} | null>(null);
@@ -646,6 +678,10 @@ export default function App() {
           setDefaultPageSize(s.defaultPageSize || 'A4');
           setPdfQuality(s.pdfQuality || 'high');
           setDefaultWatermark(s.defaultWatermark || '');
+          setSearchablePdf(s.searchablePdf !== false);
+          setSimpleMode(s.simpleMode === true);
+          setWebDavAuto(s.webDavAuto === true);
+          setAutoSaveFolder(s.autoSaveFolder === true);
           setPinHash(s.pinHash || '');
           setLocked(!!s.pinHash);
         }
@@ -656,8 +692,8 @@ export default function App() {
 
   useEffect(() => {
     if (!hydrated) return;
-    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, colorTheme, appearance, themeChoice: colorTheme, ocrLang, aiMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash, qualityFixV23: true})).catch(() => {});
-  }, [hydrated, docs, folders, colorTheme, appearance, ocrLang, aiMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
+    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, colorTheme, appearance, themeChoice: colorTheme, ocrLang, aiMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, searchablePdf, simpleMode, webDavAuto, autoSaveFolder, pinHash, qualityFixV23: true})).catch(() => {});
+  }, [hydrated, docs, folders, colorTheme, appearance, ocrLang, aiMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, searchablePdf, simpleMode, webDavAuto, autoSaveFolder, pinHash]);
 
   useEffect(() => {
     // Soft partial fade only: resetting to full transparency on every
@@ -669,10 +705,12 @@ export default function App() {
 
   const current = docs.find(d => d.id === currentId) || null;
   const visible = useMemo(() => {
+    const q = query.trim();
     const list = docs.filter(d =>
       (folder === 'الكل' || d.folder === folder) &&
       (!favOnly || d.favorite) &&
-      (query.trim() === '' || d.title.includes(query.trim())));
+      (q === '' || d.title.includes(q) ||
+        (d.ocrPages || []).some(pg => pg && pg.text.includes(q))));
     return [...list].sort((a, b) => sortNew ? b.updatedAt - a.updatedAt : a.title.localeCompare(b.title, 'ar'));
   }, [docs, folder, query, sortNew, favOnly]);
   const totalPages = docs.reduce((n, d) => n + d.pages.length, 0);
@@ -699,7 +737,7 @@ export default function App() {
     setReviewImported(imported);
     setReviewAppendId(opts?.appendId || null);
     setReviewAfter(opts?.after || null);
-    setReviewFilter('original');
+    setReviewFilter(pages[0]?.filter || 'original');
     setApplyAllFilters(false);
     const appendDoc = opts?.appendId ? docs.find(d => d.id === opts.appendId) : null;
     setReviewTitle(opts?.title || appendDoc?.title || autoTitle());
@@ -754,14 +792,154 @@ export default function App() {
     }
   }, [appendPaths, createDocFromPaths, doImport, fabScale]);
 
-  const exportPdf = useCallback(async (doc: Doc) => {
-    setBusy('جارٍ إنشاء PDF…');
+
+  // ---------- v4.8 helpers: searchable PDF / sync / OCR correction ----------
+  const correctedJsonFor = useCallback((doc: Doc, pageIdxs?: number[]): string => {
+    if (!doc.ocrPages || !doc.ocrPages.some(pg => pg && (pg.words?.length || pg.text))) return '';
+    const idxs = pageIdxs || doc.pages.map((_, i) => i);
+    const arr = idxs.map(i => {
+      const pg = doc.ocrPages?.[i];
+      return pg ? {text: pg.text || '', words: pg.words || []} : {text: '', words: []};
+    });
+    return JSON.stringify(arr);
+  }, []);
+
+  const makeDocPdf = useCallback(async (
+    doc: Doc,
+    opts?: {pages?: string[]; pageIdxs?: number[]; name?: string; pageSize?: string;
+      quality?: string; orientation?: string; searchable?: boolean; password?: string},
+  ): Promise<string> => {
+    const pages = opts?.pages || doc.pages;
+    const searchable = opts?.searchable ?? searchablePdf;
+    if (Native.makeSearchablePdf) {
+      return Native.makeSearchablePdf(
+        pages, opts?.name || doc.title, opts?.pageSize || defaultPageSize,
+        opts?.quality || pdfQuality, opts?.orientation || 'auto', 8,
+        defaultWatermark, searchable, opts?.password || '',
+        searchable ? correctedJsonFor(doc, opts?.pageIdxs) : '', ocrLang);
+    }
+    return Native.makePdfOptions(pages, opts?.name || doc.title,
+      opts?.pageSize || defaultPageSize, opts?.quality || pdfQuality,
+      opts?.orientation || 'auto', 8, defaultWatermark);
+  }, [correctedJsonFor, defaultPageSize, defaultWatermark, ocrLang, pdfQuality, searchablePdf]);
+
+  // After a document is saved: optional auto-save to the picked folder and
+  // optional WebDAV upload of its searchable PDF. Failures never lose the
+  // local document; they surface as a toast.
+  const autoSyncDoc = useCallback(async (doc: Doc) => {
+    if (!autoSaveFolder && !webDavAuto) return;
     try {
-      const pdf: string = await Native.makePdfOptions(doc.pages, doc.title, defaultPageSize, pdfQuality, 'auto', 8, defaultWatermark);
+      const pdf = await makeDocPdf(doc);
+      const notes: string[] = [];
+      if (autoSaveFolder && Native.saveToFolder) {
+        try {
+          await Native.saveToFolder(pdf, `${doc.title}.pdf`, 'application/pdf');
+          notes.push('حُفظ في مجلد الحفظ');
+        } catch (e: any) { notes.push('تعذر الحفظ في المجلد'); }
+      }
+      if (webDavAuto && Native.webDavUpload) {
+        try {
+          await Native.webDavUpload(pdf, `${doc.title}.pdf`, 'application/pdf');
+          notes.push('رُفع إلى WebDAV');
+        } catch (e: any) { notes.push('تعذر رفع WebDAV'); }
+      }
+      if (notes.length) showToast(notes.join(' • '));
+    } catch (e) { /* local doc already saved */ }
+  }, [autoSaveFolder, makeDocPdf, showToast, webDavAuto]);
+
+  const refreshSyncInfo = useCallback(async () => {
+    try {
+      if (Native.webDavInfo) {
+        const info = JSON.parse(await Native.webDavInfo());
+        setDavUrl(info.url || ''); setDavUser(info.user || '');
+        setDavHasPass(!!info.hasPassword);
+      }
+    } catch (e) {}
+    try {
+      if (Native.folderInfo) {
+        const info = JSON.parse(await Native.folderInfo());
+        setFolderName(info.name || '');
+        setInboxPending(Number(info.pending) || 0);
+      }
+    } catch (e) {}
+  }, []);
+
+  useEffect(() => { if (hydrated) refreshSyncInfo(); }, [hydrated, refreshSyncInfo]);
+
+  const openOcrFix = useCallback(async (doc: Doc) => {
+    setOcrFixDoc(doc);
+    setOcrFixPage(0);
+    const existing: (OcrPageData | null)[] = doc.pages.map((_, i) => doc.ocrPages?.[i] || null);
+    setOcrFixData(existing);
+    if (existing.every(pg => pg && pg.words?.length)) return;
+    setOcrFixBusy('جارٍ استخراج النص كلمة كلمة…');
+    try {
+      const out = [...existing];
+      for (let i = 0; i < doc.pages.length; i++) {
+        if (out[i]?.words?.length) continue;
+        const raw: string = await Native.ocrStructured(doc.pages[i], ocrLang);
+        const parsed = JSON.parse(raw);
+        const words: OcrWord[] = [];
+        for (const line of parsed.lines || []) {
+          for (const w of line.words || []) words.push(w);
+        }
+        out[i] = {text: parsed.text || '', words};
+        setOcrFixData([...out]);
+      }
+    } catch (e: any) {
+      Alert.alert('تعذر استخراج النص', String(e?.message || e));
+    } finally { setOcrFixBusy(''); }
+  }, [ocrLang]);
+
+  const reOcrFixPage = useCallback(async () => {
+    if (!ocrFixDoc) return;
+    const i = ocrFixPage;
+    setOcrFixBusy(`جارٍ إعادة OCR للصفحة ${i + 1}…`);
+    try {
+      const raw: string = await Native.ocrStructured(ocrFixDoc.pages[i], ocrLang);
+      const parsed = JSON.parse(raw);
+      const words: OcrWord[] = [];
+      for (const line of parsed.lines || []) {
+        for (const w of line.words || []) words.push(w);
+      }
+      setOcrFixData(prev => prev.map((pg, j) =>
+        j === i ? {text: parsed.text || '', words} : pg));
+      showToast('أُعيد استخراج نص الصفحة — راجع الكلمات الملونة');
+    } catch (e: any) {
+      Alert.alert('تعذر إعادة OCR', String(e?.message || e));
+    } finally { setOcrFixBusy(''); }
+  }, [ocrFixDoc, ocrFixPage, ocrLang, showToast]);
+
+  const saveOcrFix = useCallback(() => {
+    if (!ocrFixDoc) return;
+    const pagesData = ocrFixData.map(pg => {
+      if (!pg) return null;
+      // Rebuild page text from the (possibly corrected) words in order,
+      // grouping by vertical proximity so lines stay lines.
+      const words = pg.words || [];
+      if (!words.length) return {...pg, correctedAt: Date.now()};
+      const lines: OcrWord[][] = [];
+      for (const w of words) {
+        const line = lines.find(l => Math.abs((l[0]?.y || 0) - w.y) < Math.max(0.012, w.h * 0.7));
+        if (line) line.push(w); else lines.push([w]);
+      }
+      const text = lines.map(l => l.map(w => w.t).join(' ')).join('\n');
+      return {text, words, correctedAt: Date.now()};
+    });
+    setDocs(prev => prev.map(d => d.id === ocrFixDoc.id
+      ? {...d, ocrPages: pagesData, updatedAt: Date.now()} : d));
+    setOcrFixDoc(null);
+    showToast('حُفظ النص المصحح — هيظهر في TXT وWord وPDF القابل للبحث');
+  }, [ocrFixData, ocrFixDoc, showToast]);
+
+  const exportPdf = useCallback(async (doc: Doc) => {
+    setBusy(searchablePdf ? 'جارٍ إنشاء PDF قابل للبحث…' : 'جارٍ إنشاء PDF…');
+    try {
+      const pdf: string = await makeDocPdf(doc);
       setBusy('');
       await Native.shareFile(pdf, 'application/pdf');
     } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء PDF', String(e?.message || e)); }
-  }, [defaultPageSize, pdfQuality, defaultWatermark]);
+  }, [makeDocPdf, searchablePdf]);
 
 
   const processModePaths = useCallback(async (paths: string[], mode: string) => {
@@ -942,7 +1120,7 @@ export default function App() {
       } else if (finalMode === 'passport' && pages.length) {
         try {
           const padded: string = await Native.padToAspect(pages[0].path, 125 / 88);
-          outPages = [{...pages[0], path: padded, originalPath: padded}];
+          outPages = [{...pages[0], path: padded, basePath: padded, originalPath: padded, filter: 'original'}];
         } catch (e) {}
       }
       // أوضاع خاصة من صفحة الأدوات، بدوال Native الحالية فقط:
@@ -992,6 +1170,163 @@ export default function App() {
     }
   }, [beginReviewPages, doImport, dewarpPath]);
 
+
+
+  // وضع مسح بسيط بلمسة واحدة: افتح، صوّر، احفظ PDF قابلًا للبحث —
+  // بدون شاشة مراجعة، والواجهة الكاملة تفضل موجودة زي ما هي.
+  const simpleScan = useCallback(async () => {
+    if (Platform.OS === 'android') {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.CAMERA,
+        {title: 'إذن الكاميرا', message: 'Advanced Cam Scan محتاج الكاميرا عشان يمسح المستندات',
+         buttonPositive: 'سماح', buttonNegative: 'إلغاء'});
+      if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+        Alert.alert('إذن الكاميرا مرفوض', 'فعّل إذن الكاميرا من إعدادات التطبيق.');
+        return;
+      }
+    }
+    try {
+      const result = await Native.openScanner('document', false);
+      const pages: CamPage[] = Array.isArray(result?.pages) ? result.pages : [];
+      if (!pages.length) return;
+      setBusy('جارٍ الحفظ وإنشاء PDF قابل للبحث…');
+      const id = `doc_${Date.now()}`;
+      const stored: string[] = await Native.storePages(id, pages.map(pg => pg.path));
+      const doc: Doc = {
+        id, title: autoTitle(), folder: 'شخصي',
+        createdAt: Date.now(), updatedAt: Date.now(), pages: stored, favorite: false,
+      };
+      setDocs(prev => [doc, ...prev]);
+      const pdf = await makeDocPdf(doc, {searchable: true});
+      setBusy('');
+      autoSyncDoc(doc);
+      showToast(`اتحفظ «${doc.title}» — PDF قابل للبحث جاهز`);
+      await Native.shareFile(pdf, 'application/pdf');
+    } catch (e: any) {
+      setBusy('');
+      Alert.alert('تعذر المسح البسيط', String(e?.message || e));
+    }
+  }, [autoSyncDoc, makeDocPdf, showToast]);
+
+  // ---------- WebDAV / folder / eSCL actions ----------
+  const davSaveAndMaybeTest = async (test: boolean) => {
+    if (!davUrl.trim()) { showToast('اكتب رابط WebDAV الأول'); return; }
+    setDavBusy(test ? 'جارٍ اختبار الاتصال…' : 'جارٍ الحفظ…');
+    try {
+      if (test) {
+        const msg: string = await Native.webDavTest(davUrl.trim(), davUser.trim(), davPass);
+        await Native.webDavSave(davUrl.trim(), davUser.trim(), davPass);
+        setDavPass(''); setDavHasPass(true);
+        Alert.alert('WebDAV', msg + '\nاتحفظت الإعدادات، وكلمة المرور متخزنة مشفرة على الجهاز.');
+      } else {
+        await Native.webDavSave(davUrl.trim(), davUser.trim(), davPass);
+        if (davPass) setDavHasPass(true);
+        setDavPass('');
+        showToast('اتحفظت إعدادات WebDAV');
+      }
+    } catch (e: any) {
+      Alert.alert('WebDAV', String(e?.message || e));
+    } finally { setDavBusy(''); }
+  };
+
+  const davUploadDoc = async (doc: Doc) => {
+    setBusy('جارٍ إنشاء PDF والرفع إلى WebDAV…');
+    try {
+      const pdf = await makeDocPdf(doc);
+      await Native.webDavUpload(pdf, `${doc.title}.pdf`, 'application/pdf');
+      showToast('رُفع المستند إلى WebDAV');
+    } catch (e: any) {
+      Alert.alert('تعذر رفع WebDAV', String(e?.message || e));
+    } finally { setBusy(''); }
+  };
+
+  const pickSaveFolder = async () => {
+    try {
+      const result = await Native.pickFolder();
+      if (result?.name) {
+        setFolderName(result.name);
+        showToast(`مجلد الحفظ/Inbox: ${result.name}`);
+        refreshSyncInfo();
+      }
+    } catch (e: any) {
+      Alert.alert('تعذر اختيار المجلد', String(e?.message || e));
+    }
+  };
+
+  const importFromInbox = async () => {
+    setBusy('جارٍ فحص مجلد Inbox واستيراد الجديد…');
+    try {
+      const raw: string = await Native.importInbox();
+      const items: {title: string; pages: string[]}[] = JSON.parse(raw || '[]');
+      if (!items.length) {
+        showToast('مفيش ملفات جديدة في Inbox');
+        return;
+      }
+      const newDocs: Doc[] = [];
+      for (const item of items) {
+        const id = `doc_${Date.now()}_${newDocs.length}`;
+        const stored: string[] = await Native.storePages(id, item.pages);
+        newDocs.push({
+          id, title: item.title || autoTitle(), folder: 'شخصي',
+          createdAt: Date.now(), updatedAt: Date.now(), pages: stored, favorite: false,
+        });
+      }
+      setDocs(prev => [...newDocs, ...prev]);
+      showToast(`استُورد ${newDocs.length} مستند من Inbox`);
+      refreshSyncInfo();
+    } catch (e: any) {
+      Alert.alert('تعذر استيراد Inbox', String(e?.message || e));
+    } finally { setBusy(''); }
+  };
+
+  const esclDiscoverRun = async () => {
+    setEsclBusy('جارٍ البحث عن سكانرات eSCL/AirScan على الشبكة…');
+    try {
+      const raw: string = await Native.esclDiscover();
+      const list = JSON.parse(raw || '[]');
+      setEsclList(list);
+      if (!list.length) {
+        showToast('مش لاقي سكانر شبكي — تأكد إنه على نفس الواي فاي، أو اكتب عنوانه يدويًا');
+      }
+    } catch (e: any) {
+      Alert.alert('السكانر الشبكي', String(e?.message || e));
+    } finally { setEsclBusy(''); }
+  };
+
+  const esclConnect = async (baseOrHost: string) => {
+    if (!baseOrHost.trim()) { showToast('اكتب عنوان السكانر أو اختر من الاكتشاف'); return; }
+    setEsclBusy('جارٍ قراءة قدرات السكانر…');
+    try {
+      const caps = JSON.parse(await Native.esclCapabilities(baseOrHost.trim()));
+      setEsclCaps(caps);
+      setEsclSource(caps.feeder && !caps.platen ? 'Feeder' : 'Platen');
+      const dpis: number[] = caps.resolutions || [300];
+      setEsclDpi(dpis.includes(300) ? 300 : dpis[Math.floor(dpis.length / 2)] || 300);
+      const modes: string[] = caps.colorModes || ['RGB24'];
+      setEsclColor(modes.includes('RGB24') ? 'RGB24' : modes[0]);
+      setEsclDuplex(false);
+      showToast(caps.makeModel ? `اتصلت بـ ${caps.makeModel}` : 'اتصلت بالسكانر');
+    } catch (e: any) {
+      setEsclCaps(null);
+      Alert.alert('السكانر الشبكي', String(e?.message || e));
+    } finally { setEsclBusy(''); }
+  };
+
+  const esclScanRun = async () => {
+    if (!esclCaps?.baseUrl) return;
+    setEsclBusy('جارٍ المسح من السكانر الشبكي…');
+    try {
+      const paths: string[] = await Native.esclScan(
+        esclCaps.baseUrl, esclSource, esclDpi, esclColor, esclDuplex);
+      setSyncSheet(null);
+      if (paths?.length) {
+        await createDocFromPaths(paths, false);
+        showToast(`وصلت ${paths.length} صفحة من السكانر الشبكي`);
+      }
+    } catch (e: any) {
+      Alert.alert('تعذر المسح الشبكي', String(e?.message || e));
+    } finally { setEsclBusy(''); }
+  };
 
   const duplicateDoc = useCallback(async (doc: Doc) => {
     setBusy('جارٍ نسخ المستند…');
@@ -1056,24 +1391,49 @@ export default function App() {
   const getOcrBundle = useCallback(async (doc: Doc) => {
     setBusy('جارٍ استخراج نص كل الصفحات…');
     try {
-      const texts: string[] = await Native.ocrAll(doc.pages, ocrLang);
-      return texts.map((text, i) => `---\n${text || ''}`).join('\n');
+      const corrected = doc.ocrPages || [];
+      const needIdx = doc.pages.map((_, i) => i)
+        .filter(i => !(corrected[i]?.text || '').trim());
+      const fresh: Record<number, string> = {};
+      if (needIdx.length) {
+        const texts: string[] = await Native.ocrAll(needIdx.map(i => doc.pages[i]), ocrLang);
+        needIdx.forEach((pageIdx, k) => { fresh[pageIdx] = texts[k] || ''; });
+      }
+      return doc.pages.map((_, i) =>
+        `---\n${(corrected[i]?.text || '').trim() || fresh[i] || ''}`).join('\n');
     } finally { setBusy(''); }
   }, [ocrLang]);
 
   const performExport = useCallback(async (action: 'share' | 'save' | 'print') => {
     const doc = exportDoc;
     if (!doc) return;
-    setBusy('جارٍ تجهيز ملف التصدير…');
+    if ((exportFormat === 'pdf' || exportFormat === 'zip') && exportPassword) {
+      if (exportPassword.length < 4) {
+        Alert.alert('كلمة مرور PDF', 'اكتب كلمة مرور من 4 أحرف على الأقل، أو اتركها فارغة بدون قفل.');
+        return;
+      }
+      if (exportPassword !== exportPassword2) {
+        Alert.alert('كلمة مرور PDF', 'كلمة المرور وتأكيدها مش متطابقين.');
+        return;
+      }
+      if (action === 'print') {
+        Alert.alert('طباعة PDF مقفل', 'الطباعة المباشرة لا تعمل مع PDF مقفل بكلمة مرور. شاركه أو احفظه وافتحه بقارئ خارجي.');
+        return;
+      }
+    }
+    setBusy(exportSearchable && (exportFormat === 'pdf' || exportFormat === 'zip')
+      ? 'جارٍ تجهيز PDF قابل للبحث…' : 'جارٍ تجهيز ملف التصدير…');
     try {
       let file = '';
       let mime = 'application/octet-stream';
       let fileName = doc.title;
       const qualityNum = exportQuality === 'small' ? 68 : exportQuality === 'medium' ? 82 : 94;
       if (exportFormat === 'pdf') {
-        file = await Native.makePdfOptions(
-          doc.pages, doc.title, exportPageSize, exportQuality,
-          exportOrientation, 8, defaultWatermark);
+        file = await makeDocPdf(doc, {
+          pageSize: exportPageSize, quality: exportQuality,
+          orientation: exportOrientation, searchable: exportSearchable,
+          password: exportPassword,
+        });
         mime = 'application/pdf'; fileName = `${doc.title}.pdf`;
       } else if (['jpg', 'png', 'webp'].includes(exportFormat)) {
         const files: string[] = await Native.exportImages(doc.pages, exportFormat, qualityNum, doc.title);
@@ -1101,8 +1461,11 @@ export default function App() {
         fileName = `${doc.title}.${exportFormat}`;
       } else if (exportFormat === 'zip') {
         const images: string[] = await Native.exportImages(doc.pages, 'jpg', qualityNum, doc.title);
-        const pdf: string = await Native.makePdfOptions(
-          doc.pages, doc.title, exportPageSize, exportQuality, exportOrientation, 8, defaultWatermark);
+        const pdf: string = await makeDocPdf(doc, {
+          pageSize: exportPageSize, quality: exportQuality,
+          orientation: exportOrientation, searchable: exportSearchable,
+          password: exportPassword,
+        });
         const text = await getOcrBundle(doc);
         const txt: string = await Native.createTextExport(doc.title, doc.title, text, 'txt', [], false);
         const docx: string = await Native.createTextExport(
@@ -1130,8 +1493,9 @@ export default function App() {
       setBusy('');
       Alert.alert('تعذر التصدير', String(e?.message || e));
     }
-  }, [defaultWatermark, docxImages, exportDoc, exportFormat, exportOrientation,
-      exportPageSize, exportQuality, getOcrBundle, showToast]);
+  }, [docxImages, exportDoc, exportFormat, exportOrientation, exportPageSize,
+      exportPassword, exportPassword2, exportQuality, exportSearchable,
+      getOcrBundle, makeDocPdf, showToast]);
 
 
   const deleteDoc = useCallback((doc: Doc) => {
@@ -1160,6 +1524,10 @@ export default function App() {
     else out = await Native.applyFilter(base, key);
     return {...pg, path: out, filter: key};
   };
+  useEffect(() => {
+    const f = camPages[camSel]?.filter;
+    if (f) setReviewFilter(f);
+  }, [camSel]); // eslint-disable-line react-hooks/exhaustive-deps
   const applyReviewFilter = async (key: string) => {
     if (!camPages.length || camBusy) return;
     setReviewFilter(key);
@@ -1182,10 +1550,9 @@ export default function App() {
     if (!pg || camBusy) return;
     setCamBusy(true);
     try {
-      const out: string = await Native.rotate(pg.path, 90);
-      setCamPages(prev => prev.map((x, i) => i === camSel
-        ? {...x, path: out, basePath: out, originalPath: out, corners: [], filter: 'original'} : x));
-      setReviewFilter('original');
+      const base: string = await Native.rotate(pg.basePath || pg.path, 90);
+      const updated = await applyReviewFilterTo({...pg, basePath: base}, pg.filter || 'original');
+      setCamPages(prev => prev.map((x, i) => i === camSel ? updated : x));
     } catch (e: any) { Alert.alert('تعذر التدوير', String(e?.message || e)); }
     finally { setCamBusy(false); }
   };
@@ -1266,6 +1633,7 @@ export default function App() {
       }
       const after = reviewAfter;
       setCamPages([]); setReviewAppendId(null); setReviewAfter(null);
+      autoSyncDoc(savedDoc);
       setCurrentId(savedDoc.id); setPageIdx(0); setScreen('doc');
       if (after === 'pdf') await exportPdf(savedDoc);
       else if (after === 'word') await shareWordDoc(savedDoc);
@@ -1283,6 +1651,8 @@ export default function App() {
     setExportFormat(format);
     setExportPageSize(defaultPageSize);
     setExportQuality(quality || pdfQuality);
+    setExportSearchable(searchablePdf);
+    setExportPassword(''); setExportPassword2('');
     setExportDoc(doc);
   };
   const shareWordDoc = async (doc: Doc) => {
@@ -1318,17 +1688,19 @@ export default function App() {
     try {
       const files: string[] = [];
       for (let i = 0; i < doc.pages.length; i++) {
-        files.push(await Native.makePdfOptions(
-          [doc.pages[i]], `${doc.title} - صفحة ${i + 1}`, defaultPageSize, quality, 'auto', 8, defaultWatermark));
+        files.push(await makeDocPdf(doc, {
+          pages: [doc.pages[i]], pageIdxs: [i],
+          name: `${doc.title} - صفحة ${i + 1}`, quality,
+        }));
       }
       setBusy('');
       await Native.shareFiles(files, 'application/pdf');
     } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء ملفات PDF', String(e?.message || e)); }
   };
   const sharePdfQuality = async (doc: Doc, quality: string) => {
-    setBusy(quality === 'small' ? 'جارٍ ضغط PDF…' : 'جارٍ إنشاء PDF…');
+    setBusy(quality === 'small' ? 'جارٍ ضغط PDF…' : 'جارٍ إنشاء PDF قابل للبحث…');
     try {
-      const pdf: string = await Native.makePdfOptions(doc.pages, doc.title, defaultPageSize, quality, 'auto', 8, defaultWatermark);
+      const pdf: string = await makeDocPdf(doc, {quality});
       setBusy('');
       await Native.shareFile(pdf, 'application/pdf');
     } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء PDF', String(e?.message || e)); }
@@ -1336,7 +1708,7 @@ export default function App() {
   const printDoc = async (doc: Doc) => {
     setBusy('جارٍ تجهيز الطباعة…');
     try {
-      const pdf: string = await Native.makePdfOptions(doc.pages, doc.title, defaultPageSize, pdfQuality, 'auto', 8, defaultWatermark);
+      const pdf: string = await makeDocPdf(doc, {searchable: false});
       setBusy('');
       await Native.printPdf(pdf, `${doc.title}.pdf`);
     } catch (e: any) { setBusy(''); Alert.alert('تعذرت الطباعة', String(e?.message || e)); }
@@ -1397,6 +1769,9 @@ export default function App() {
       case 'compress': sharePdfQuality(doc, 'small'); break;
       case 'print': printDoc(doc); break;
       case 'ocr': ocrWholeDoc(doc); break;
+      case 'ocrfix': openOcrFix(doc); break;
+      case 'pdfpass': openExport(doc, 'pdf'); break;
+      case 'webdav': davUploadDoc(doc); break;
       case 'sign': goEditTool(doc, 'signature'); break;
       case 'watermark': goEditTool(doc, 'watermark'); break;
       case 'crop': goEditTool(doc, 'crop'); break;
@@ -1452,8 +1827,10 @@ export default function App() {
     setExtractDoc(null);
     setBusy('جارٍ إنشاء PDF بالصفحات المختارة…');
     try {
-      const pdf: string = await Native.makePdfOptions(chosen, `${doc.title} - مستخرج`,
-        defaultPageSize, pdfQuality, 'auto', 8, defaultWatermark);
+      const chosenIdx = [...extractSel].sort((a, b) => a - b);
+      const pdf: string = await makeDocPdf(doc, {
+        pages: chosen, pageIdxs: chosenIdx, name: `${doc.title} - مستخرج`,
+      });
       setBusy('');
       await Native.shareFile(pdf, 'application/pdf');
     } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء PDF', String(e?.message || e)); }
@@ -1556,6 +1933,37 @@ export default function App() {
             <View style={s.statDivider} />
             <View style={s.stat}><Text style={s.statNum}>{folders.length - 1}</Text><Text style={s.statLbl}>مجلد</Text></View>
           </View>
+        </View>
+
+        <View style={{paddingHorizontal: 14, marginTop: 14, gap: 10}}>
+          <Pressable onPress={simpleScan}
+            style={({pressed}) => ({
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+              backgroundColor: '#16A34A', borderRadius: 18, paddingVertical: 16,
+              opacity: pressed ? 0.85 : 1, elevation: 4,
+              shadowColor: '#16A34A', shadowOpacity: 0.35, shadowRadius: 12,
+              shadowOffset: {width: 0, height: 5}})}>
+            <Icon name="scan" size={24} color="#fff" sw={2.3} />
+            <View>
+              <Text style={{color: '#fff', fontWeight: '900', fontSize: 16.5, textAlign: 'center'}}>
+                مسح بسيط بلمسة واحدة
+              </Text>
+              <Text style={{color: 'rgba(255,255,255,0.88)', fontWeight: '700', fontSize: 12, textAlign: 'center'}}>
+                صوّر واحفظ PDF قابلًا للبحث على طول
+              </Text>
+            </View>
+          </Pressable>
+          {inboxPending > 0 ? (
+            <Pressable onPress={importFromInbox}
+              style={{flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: t.card,
+                borderRadius: 16, padding: 13, borderWidth: 1.5, borderColor: t.primary}}>
+              <Icon name="folder" size={22} color={t.primaryDark} />
+              <Text style={{flex: 1, color: t.text, fontWeight: '800', fontSize: 13.5}}>
+                في {inboxPending} ملف جديد في مجلد Inbox — اضغط للاستيراد
+              </Text>
+              <Icon name="download" size={19} color={t.primaryDark} />
+            </Pressable>
+          ) : null}
         </View>
 
         <View style={s.sectionHead}>
@@ -1871,6 +2279,43 @@ export default function App() {
           placeholder="مثال: نسخة IBHAMADA" placeholderTextColor={t.sub} style={s.modalInput} />
       </View>
       <View style={s.infoCard}>
+        <Text style={s.infoTitle}>PDF قابل للبحث والمسح البسيط</Text>
+        <Text style={s.infoText}>
+          PDF القابل للبحث بيحط طبقة نص عربية وإنجليزية غير مرئية فوق صورة الصفحة،
+          فتقدر تبحث وتنسخ النص من أي قارئ PDF. النص المصحح من شاشة «تصحيح OCR»
+          هو اللي بيظهر في الطبقة دي وفي TXT وWord.
+        </Text>
+      </View>
+      <SettingRow icon="text" title="PDF قابل للبحث افتراضيًا" sub="طبقة نص OCR فوق الصورة عند التصدير والمشاركة" value={searchablePdf} onToggle={() => setSearchablePdf(v => !v)} />
+      <SettingRow icon="scan" title="وضع المسح البسيط" sub="زر لمسة واحدة في الرئيسية: صوّر واحفظ PDF قابلًا للبحث" value={simpleMode} onToggle={() => setSimpleMode(v => !v)} />
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>المزامنة والحفظ التلقائي</Text>
+        <Text style={s.infoText}>
+          WebDAV لخادمك انت (Nextcloud أو NAS مثلًا) — كلمة المرور بتتخزن مشفرة
+          بمفتاح Android Keystore على الجهاز بس. ومجلد الحفظ/Inbox بتختاره بنفسك
+          من منتقي مجلدات النظام، من غير أي إذن تخزين.
+        </Text>
+        <View style={{gap: 9, marginTop: 12}}>
+          <Pressable style={[s.primaryBtn, {justifyContent: 'center', marginTop: 0}]}
+            onPress={() => { setSyncSheet('webdav'); refreshSyncInfo(); }}>
+            <Icon name="share" size={18} color="#fff" />
+            <Text style={s.primaryBtnText}>إعدادات WebDAV{davUrl ? ' — مهيأ' : ''}</Text>
+          </Pressable>
+          <Pressable style={[s.ghostBtn, {}]}
+            onPress={() => { setSyncSheet('folder'); refreshSyncInfo(); }}>
+            <Text style={{color: t.text, fontWeight: '900'}}>
+              مجلد الحفظ التلقائي / Inbox{folderName ? ` — ${folderName}` : ''}
+            </Text>
+          </Pressable>
+          <Pressable style={[s.ghostBtn, {}]}
+            onPress={() => { setSyncSheet('escl'); refreshSyncInfo(); }}>
+            <Text style={{color: t.text, fontWeight: '900'}}>سكانر شبكي eSCL / AirScan</Text>
+          </Pressable>
+        </View>
+      </View>
+      <SettingRow icon="share" title="رفع تلقائي إلى WebDAV عند الحفظ" sub="يرفع PDF القابل للبحث بعد حفظ أي مستند جديد" value={webDavAuto} onToggle={() => setWebDavAuto(v => !v)} />
+      <SettingRow icon="folder" title="حفظ تلقائي في المجلد عند الحفظ" sub="يحفظ نسخة PDF في مجلد الحفظ/Inbox المختار" value={autoSaveFolder} onToggle={() => setAutoSaveFolder(v => !v)} />
+      <View style={s.infoCard}>
         <Text style={s.infoTitle}>قفل التطبيق برقم سري</Text>
         <Text style={s.infoText}>قفل بسيط داخل التطبيق. اكتب 4 أرقام أو أكثر ثم فعّل، أو اتركه فارغًا واضغط إلغاء القفل.</Text>
         <TextInput value={pinInput} onChangeText={setPinInput} keyboardType="number-pad"
@@ -1968,6 +2413,17 @@ export default function App() {
           مع اختيار الوضع من الإعدادات ومحرك كشف كلاسيكي احتياطي عند ضعف الثقة. فك انحناء الصفحات المنحنية بنموذج UVDoc من PaddlePaddle (Apache-2.0، حوالي 7.6MB TFLite) أوفلاين بالكامل. لا صور تُرفع لأي خادم.
         </Text>
       </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>جديد في 4.8</Text>
+        <Text style={s.infoText}>
+          PDF قابل للبحث بطبقة نص عربية وإنجليزية، مراجعة وتصحيح OCR كلمة كلمة
+          بثقة ملونة، قفل PDF بكلمة مرور بتشفير AES-128 حقيقي، وضع مسح بسيط
+          بلمسة واحدة، مزامنة WebDAV لخادمك، مجلد حفظ تلقائي/Inbox، ومسح من
+          سكانر شبكي eSCL/AirScan. كل ده بتنفيذ أصلي داخل التطبيق من غير مكتبات
+          PDF أو مزامنة خارجية؛ خط Tajawal المدمج في طبقة النص بترخيص OFL.
+          WebDAV والسكانر الشبكي بيشتغلوا على شبكتك وخادمك انت بس.
+        </Text>
+      </View>
     </ScrollView>
   );
 
@@ -2038,6 +2494,12 @@ export default function App() {
       {icon: 'folder', label: 'المجلدات', color: '#0B9B7E', action: () => setScreen('folders')},
       {icon: 'lock', label: 'قفل التطبيق', color: '#475569', action: () => setScreen('settings')},
       {icon: 'refresh', label: 'التحديثات', color: '#DB2777', action: () => checkForUpdates(true)},
+      {icon: 'scan', label: 'مسح بسيط', color: '#16A34A', action: () => simpleScan()},
+      {icon: 'print', label: 'سكانر شبكي eSCL', color: '#0F766E', action: () => { setSyncSheet('escl'); refreshSyncInfo(); }},
+      {icon: 'share', label: 'مزامنة WebDAV', color: '#2563EB', action: () => { setSyncSheet('webdav'); refreshSyncInfo(); }},
+      {icon: 'folder', label: 'Inbox والحفظ التلقائي', color: '#B8860B', action: () => { setSyncSheet('folder'); refreshSyncInfo(); }},
+      {icon: 'text', label: 'مراجعة وتصحيح OCR', color: '#DB2777', action: () => pickDocForTool('ocrfix')},
+      {icon: 'lock', label: 'PDF بكلمة مرور', color: '#7C3AED', action: () => pickDocForTool('pdfpass')},
     ],
   };
 
@@ -2170,6 +2632,8 @@ export default function App() {
           contentContainerStyle={s.docActionsRow}>
           <ToolBtn icon="download" label="تصدير" onPress={() => openExport(doc, 'pdf')} />
           <ToolBtn icon="text" label="استخراج نص" onPress={() => ocrWholeDoc(doc)} />
+          <ToolBtn icon="checkSquare" label="تصحيح OCR" onPress={() => openOcrFix(doc)} />
+          <ToolBtn icon="share" label="رفع WebDAV" onPress={() => davUploadDoc(doc)} />
           <ToolBtn icon="image" label="استيراد" onPress={() => doImport(doc)} />
           <ToolBtn icon="extract" label="استخراج صفحات" onPress={() => { setExtractDoc(doc); setExtractSel([]); }} />
           <ToolBtn icon="reorder" label="إعادة ترتيب" onPress={() => setReorderDocId(doc.id)} />
@@ -2364,10 +2828,9 @@ export default function App() {
         if (!pg || camBusy) return;
         setCamBusy(true);
         try {
-          const out: string = await Native.dewarpPage(pg.path);
-          setCamPages(prev => prev.map((x, i) => i === camSel
-            ? {...x, path: out, basePath: out, originalPath: out, corners: [], filter: 'original'} : x));
-          setReviewFilter('original');
+          const base: string = await Native.dewarpPage(pg.basePath || pg.path);
+          const updated = await applyReviewFilterTo({...pg, basePath: base, corners: []}, pg.filter || 'original');
+          setCamPages(prev => prev.map((x, i) => i === camSel ? updated : x));
           showToast('تم فك انحناء الصفحة');
         } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
         finally { setCamBusy(false); }
@@ -2832,9 +3295,9 @@ export default function App() {
                 setCamBusy(true);
                 try {
                   const flat = corners.flat();
-                  const out: string = await Native.perspectiveCrop(p.originalPath, flat);
-                  setCamPages(prev => prev.map((x, i) => i === camSel ? {...x, path: out, basePath: out, corners: flat, filter: 'original'} : x));
-                  setReviewFilter('original');
+                  const base: string = await Native.perspectiveCrop(p.originalPath, flat);
+                  const updated = await applyReviewFilterTo({...p, basePath: base, corners: flat}, p.filter || 'original');
+                  setCamPages(prev => prev.map((x, i) => i === camSel ? updated : x));
                   setCamCrop(false);
                 } catch (e: any) { Alert.alert('تعذر القص', String(e?.message || e)); }
                 finally { setCamBusy(false); }
@@ -3337,8 +3800,33 @@ export default function App() {
                   ))}
                 </View>
               </>)}
+              {(exportFormat === 'pdf' || exportFormat === 'zip') && (<>
+                <Pressable style={[s.settingRow, {marginTop: 16}]} onPress={() => setExportSearchable(v => !v)}>
+                  <View style={[s.toolIcon, {backgroundColor: t.soft}]}><Icon name="search" size={21} color={t.primaryDark} /></View>
+                  <View style={{flex: 1}}>
+                    <Text style={s.folderName}>PDF قابل للبحث</Text>
+                    <Text style={s.docMeta}>طبقة نص عربية وإنجليزية غير مرئية فوق الصورة — بحث ونسخ من أي قارئ</Text>
+                  </View>
+                  <View style={[s.switchTrack, exportSearchable && {backgroundColor: t.primary}]}>
+                    <View style={[s.switchThumb, exportSearchable && {transform: [{translateX: 20}]}]} />
+                  </View>
+                </Pressable>
+                <Text style={[s.infoText, {marginTop: 16}]}>قفل PDF بكلمة مرور (اختياري)</Text>
+                <TextInput value={exportPassword} onChangeText={setExportPassword}
+                  secureTextEntry placeholder="كلمة المرور — اتركها فارغة بدون قفل"
+                  placeholderTextColor={t.sub} style={s.modalInput} />
+                {exportPassword ? (
+                  <TextInput value={exportPassword2} onChangeText={setExportPassword2}
+                    secureTextEntry placeholder="تأكيد كلمة المرور"
+                    placeholderTextColor={t.sub} style={s.modalInput} />
+                ) : null}
+                <Text style={[s.infoText, {marginTop: 8}]}>
+                  تشفير AES-128 حقيقي: الملف مش هيفتح في أي قارئ خارجي غير بكلمة المرور دي. احفظها، مفيش استرجاع.
+                </Text>
+              </>)}
               <Text style={[s.infoText, {marginTop: 12}]}>
                 Word وTXT يستخرجان النص على الجهاز بنموذج PP-OCRv5 الذكي عربي وإنجليزي، بدون إنترنت.
+                النص المصحح من «تصحيح OCR» هو المستخدم في كل الصيغ.
               </Text>
             </ScrollView>
             <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
@@ -3601,6 +4089,284 @@ export default function App() {
           </View>
         </View>
       </Modal>
+
+      {/* ---------- v4.8: WebDAV / folder / eSCL sheet ---------- */}
+      <Modal visible={!!syncSheet} transparent animationType="slide" onRequestClose={() => setSyncSheet(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '90%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>
+              {syncSheet === 'webdav' ? 'مزامنة WebDAV'
+                : syncSheet === 'folder' ? 'مجلد الحفظ التلقائي / Inbox'
+                : 'سكانر شبكي eSCL / AirScan'}
+            </Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {syncSheet === 'webdav' && (<>
+                <Text style={s.infoText}>
+                  ارفع مسحك لخادمك انت (Nextcloud / ownCloud / NAS). الرابط يكون رابط مجلد
+                  WebDAV نفسه. كلمة المرور بتتخزن مشفرة بمفتاح Android Keystore على الجهاز،
+                  ومش بتتسجل في أي مكان تاني.
+                </Text>
+                <Text style={[s.infoText, {marginTop: 14}]}>رابط مجلد WebDAV</Text>
+                <TextInput value={davUrl} onChangeText={setDavUrl} autoCapitalize="none"
+                  placeholder="https://example.com/remote.php/dav/files/user/Scans/"
+                  placeholderTextColor={t.sub} style={s.modalInput} />
+                <Text style={[s.infoText, {marginTop: 10}]}>اسم المستخدم</Text>
+                <TextInput value={davUser} onChangeText={setDavUser} autoCapitalize="none"
+                  placeholder="username" placeholderTextColor={t.sub} style={s.modalInput} />
+                <Text style={[s.infoText, {marginTop: 10}]}>كلمة المرور</Text>
+                <TextInput value={davPass} onChangeText={setDavPass} secureTextEntry
+                  placeholder={davHasPass ? 'محفوظة مشفرة — اكتب جديدة للتغيير بس' : 'كلمة مرور WebDAV'}
+                  placeholderTextColor={t.sub} style={s.modalInput} />
+                {davBusy ? <Text style={[s.infoText, {marginTop: 12}]}>{davBusy}</Text> : null}
+                <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
+                  <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]}
+                    onPress={() => davSaveAndMaybeTest(true)}>
+                    <Icon name="check" size={18} color="#fff" />
+                    <Text style={s.primaryBtnText}>اختبار وحفظ</Text>
+                  </Pressable>
+                  <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => davSaveAndMaybeTest(false)}>
+                    <Text style={{color: t.text, fontWeight: '900'}}>حفظ بس</Text>
+                  </Pressable>
+                </View>
+                <SettingRow icon="share" title="رفع تلقائي عند الحفظ" sub="يرفع PDF القابل للبحث بعد حفظ أي مستند جديد"
+                  value={webDavAuto} onToggle={() => setWebDavAuto(v => !v)} />
+                {davUrl ? (
+                  <Pressable style={[s.ghostBtn, {marginTop: 10}]} onPress={async () => {
+                    await Native.webDavClear().catch(() => {});
+                    setDavUrl(''); setDavUser(''); setDavPass(''); setDavHasPass(false);
+                    setWebDavAuto(false);
+                    showToast('اتمسحت إعدادات WebDAV من الجهاز');
+                  }}>
+                    <Text style={{color: t.danger, fontWeight: '900'}}>مسح إعدادات WebDAV</Text>
+                  </Pressable>
+                ) : null}
+              </>)}
+              {syncSheet === 'folder' && (<>
+                <Text style={s.infoText}>
+                  اختر مجلدًا من جهازك (أو مجلد مزامنة زي Syncthing/Nextcloud): التطبيق يقدر
+                  يحفظ فيه نسخة PDF تلقائيًا عند حفظ كل مستند، وأي PDF أو صورة جديدة تحطها
+                  فيه تقدر تستوردها من Inbox بضغطة. الاختيار بمنتقي مجلدات النظام، من غير
+                  إذن تخزين عام.
+                </Text>
+                <Text style={[s.infoText, {marginTop: 14}]}>
+                  المجلد الحالي: {folderName || 'مش مختار لسه'}
+                  {inboxPending > 0 ? ` • ${inboxPending} ملف جديد في Inbox` : ''}
+                </Text>
+                <View style={{gap: 9, marginTop: 14}}>
+                  <Pressable style={[s.primaryBtn, {justifyContent: 'center', marginTop: 0}]}
+                    onPress={pickSaveFolder}>
+                    <Icon name="folder" size={18} color="#fff" />
+                    <Text style={s.primaryBtnText}>{folderName ? 'تغيير المجلد' : 'اختيار المجلد'}</Text>
+                  </Pressable>
+                  <Pressable style={[s.ghostBtn, {}]} onPress={importFromInbox}>
+                    <Text style={{color: t.text, fontWeight: '900'}}>استيراد الجديد من Inbox</Text>
+                  </Pressable>
+                </View>
+                <SettingRow icon="folder" title="حفظ تلقائي في المجلد عند الحفظ"
+                  sub="نسخة PDF قابلة للبحث في المجلد بعد حفظ أي مستند جديد"
+                  value={autoSaveFolder} onToggle={() => setAutoSaveFolder(v => !v)} />
+                {folderName ? (
+                  <Pressable style={[s.ghostBtn, {marginTop: 10}]} onPress={async () => {
+                    await Native.clearFolder().catch(() => {});
+                    setFolderName(''); setAutoSaveFolder(false); setInboxPending(0);
+                    showToast('اتلغى ربط المجلد');
+                  }}>
+                    <Text style={{color: t.danger, fontWeight: '900'}}>إلغاء ربط المجلد</Text>
+                  </Pressable>
+                ) : null}
+              </>)}
+              {syncSheet === 'escl' && (<>
+                <Text style={s.infoText}>
+                  امسح من طابعة/سكانر شبكي بيدعم eSCL أو AirScan على نفس الواي فاي.
+                  الاكتشاف تلقائي، ولو ما ظهرش اكتب عنوانه (IP) يدويًا.
+                </Text>
+                <Pressable style={[s.primaryBtn, {justifyContent: 'center', marginTop: 14}]}
+                  onPress={esclDiscoverRun}>
+                  <Icon name="search" size={18} color="#fff" />
+                  <Text style={s.primaryBtnText}>اكتشاف السكانرات على الشبكة</Text>
+                </Pressable>
+                {esclList.map(sc => (
+                  <Pressable key={sc.baseUrl} style={[s.folderRow, {marginTop: 10}]}
+                    onPress={() => esclConnect(sc.baseUrl)}>
+                    <View style={[s.toolIcon, {backgroundColor: t.soft}]}>
+                      <Icon name="print" size={21} color={t.primaryDark} />
+                    </View>
+                    <View style={{flex: 1, minWidth: 0}}>
+                      <Text style={s.folderName} numberOfLines={1}>{sc.name}</Text>
+                      <Text style={s.docMeta} numberOfLines={1}>{sc.baseUrl}</Text>
+                    </View>
+                    <Icon name="back" size={18} color={t.sub} />
+                  </Pressable>
+                ))}
+                <Text style={[s.infoText, {marginTop: 16}]}>أو عنوان يدوي</Text>
+                <View style={{flexDirection: 'row', gap: 9, alignItems: 'center'}}>
+                  <TextInput value={esclHost} onChangeText={setEsclHost} autoCapitalize="none"
+                    placeholder="192.168.1.50" placeholderTextColor={t.sub}
+                    style={[s.modalInput, {flex: 1}]} />
+                  <Pressable style={[s.primaryBtnSmall, {marginTop: 8}]}
+                    onPress={() => esclConnect(esclHost)}>
+                    <Text style={s.primaryBtnText}>اتصال</Text>
+                  </Pressable>
+                </View>
+                {esclBusy ? <Text style={[s.infoText, {marginTop: 12}]}>{esclBusy}</Text> : null}
+                {esclCaps && (<>
+                  <Text style={[s.infoTitle, {marginTop: 18}]}>
+                    {esclCaps.makeModel || 'سكانر شبكي'}
+                  </Text>
+                  <Text style={s.infoText}>المصدر</Text>
+                  <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8}}>
+                    {esclCaps.platen ? (
+                      <Chip label="زجاج (Platen)" active={esclSource === 'Platen'}
+                        onPress={() => setEsclSource('Platen')} />
+                    ) : null}
+                    {esclCaps.feeder ? (
+                      <Chip label="مغذي ADF" active={esclSource === 'Feeder'}
+                        onPress={() => setEsclSource('Feeder')} />
+                    ) : null}
+                  </View>
+                  <Text style={[s.infoText, {marginTop: 14}]}>الدقة DPI</Text>
+                  <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8}}>
+                    {(esclCaps.resolutions || [300]).map((dpi: number) => (
+                      <Chip key={dpi} label={String(dpi)} active={esclDpi === dpi}
+                        onPress={() => setEsclDpi(dpi)} />
+                    ))}
+                  </View>
+                  <Text style={[s.infoText, {marginTop: 14}]}>اللون</Text>
+                  <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8}}>
+                    {(esclCaps.colorModes || ['RGB24']).map((mode: string) => (
+                      <Chip key={mode}
+                        label={mode === 'RGB24' ? 'ملون' : mode === 'Grayscale8' ? 'رمادي' : 'أبيض وأسود'}
+                        active={esclColor === mode} onPress={() => setEsclColor(mode)} />
+                    ))}
+                  </View>
+                  {esclCaps.duplex && esclSource === 'Feeder' ? (
+                    <SettingRow icon="layers" title="مسح وجهين Duplex"
+                      sub="من المغذي ADF لو السكانر بيدعمه"
+                      value={esclDuplex} onToggle={() => setEsclDuplex(v => !v)} />
+                  ) : null}
+                  <Pressable style={[s.primaryBtn, {justifyContent: 'center', marginTop: 16}]}
+                    onPress={esclScanRun}>
+                    <Icon name="scan" size={19} color="#fff" />
+                    <Text style={s.primaryBtnText}>امسح دلوقتي</Text>
+                  </Pressable>
+                </>)}
+              </>)}
+            </ScrollView>
+            <Pressable style={[s.ghostBtn, {marginTop: 12}]} onPress={() => setSyncSheet(null)}>
+              <Text style={{color: t.text, fontWeight: '800'}}>إغلاق</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ---------- v4.8: OCR word-by-word correction ---------- */}
+      <Modal visible={!!ocrFixDoc} transparent animationType="slide" onRequestClose={() => setOcrFixDoc(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle} numberOfLines={1}>مراجعة وتصحيح OCR</Text>
+            <Text style={s.infoText}>
+              اضغط أي كلمة لتصحيحها — خصوصًا الأرقام والأسماء. الأخضر ثقة عالية،
+              الأصفر متوسطة، الأحمر ضعيفة، والأزرق كلمة عدّلتها بنفسك.
+              النص المصحح بيظهر في TXT وWord وPDF القابل للبحث.
+            </Text>
+            {ocrFixDoc && ocrFixDoc.pages.length > 1 ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{gap: 8, paddingVertical: 10}}>
+                {ocrFixDoc.pages.map((_, i) => (
+                  <Chip key={i} label={`صفحة ${i + 1}`} active={ocrFixPage === i}
+                    onPress={() => setOcrFixPage(i)} />
+                ))}
+              </ScrollView>
+            ) : null}
+            {ocrFixBusy ? (
+              <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14}}>
+                <ActivityIndicator color={t.primary} />
+                <Text style={{color: t.text, fontWeight: '800'}}>{ocrFixBusy}</Text>
+              </View>
+            ) : null}
+            <ScrollView showsVerticalScrollIndicator={false} style={{flexGrow: 0}}>
+              {ocrFixDoc ? (
+                <Image source={{uri: 'file://' + ocrFixDoc.pages[ocrFixPage]}}
+                  style={{width: '100%', height: 190, borderRadius: 14, backgroundColor: t.chip}}
+                  resizeMode="contain" />
+              ) : null}
+              <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 14}}>
+                {(ocrFixData[ocrFixPage]?.words || []).map((w, wi) => {
+                  const conf = w.c ?? 0.5;
+                  const bg = w.edited ? '#DBEAFE'
+                    : conf >= 0.85 ? '#DCFCE7' : conf >= 0.6 ? '#FEF3C7' : '#FEE2E2';
+                  const fg = w.edited ? '#1D4ED8'
+                    : conf >= 0.85 ? '#166534' : conf >= 0.6 ? '#92400E' : '#991B1B';
+                  const hasDigit = /[0-9٠-٩]/.test(w.t);
+                  return (
+                    <Pressable key={wi}
+                      onPress={() => setWordEdit({page: ocrFixPage, index: wi, text: w.t})}
+                      style={{backgroundColor: bg, borderRadius: 10, paddingHorizontal: 10,
+                        paddingVertical: 7, borderWidth: hasDigit ? 1.5 : 0,
+                        borderColor: hasDigit ? fg : 'transparent'}}>
+                      <Text style={{color: fg, fontWeight: '800', fontSize: 15}}>{w.t}</Text>
+                      <Text style={{color: fg, fontSize: 10, fontWeight: '700', textAlign: 'center'}}>
+                        {w.edited ? 'معدّلة' : `${Math.round(conf * 100)}%`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                {!ocrFixBusy && !(ocrFixData[ocrFixPage]?.words?.length) ? (
+                  <Text style={s.infoText}>مش شايف كلمات واضحة في الصفحة دي — جرّب إعادة OCR.</Text>
+                ) : null}
+              </View>
+            </ScrollView>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]}
+                onPress={saveOcrFix}>
+                <Icon name="check" size={18} color="#fff" />
+                <Text style={s.primaryBtnText}>حفظ النص المصحح</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={reOcrFixPage}>
+                <Text style={{color: t.text, fontWeight: '900'}}>إعادة OCR للصفحة</Text>
+              </Pressable>
+            </View>
+            <Pressable style={[s.ghostBtn, {marginTop: 9}]} onPress={() => setOcrFixDoc(null)}>
+              <Text style={{color: t.text, fontWeight: '800'}}>إلغاء بدون حفظ</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!wordEdit} transparent animationType="fade" onRequestClose={() => setWordEdit(null)}>
+        <View style={s.modalBackdrop}>
+          <View style={s.modalCard}>
+            <Text style={s.modalTitle}>تصحيح الكلمة</Text>
+            <TextInput value={wordEdit?.text || ''}
+              onChangeText={(txt: string) => setWordEdit(prev => prev ? {...prev, text: txt} : prev)}
+              placeholder="الكلمة الصحيحة" placeholderTextColor={t.sub}
+              style={s.modalInput} autoFocus />
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]}
+                onPress={() => {
+                  if (!wordEdit) return;
+                  const {page, index, text} = wordEdit;
+                  setOcrFixData(prev => prev.map((pg, j) => {
+                    if (j !== page || !pg) return pg;
+                    const words = pg.words.map((w, k) =>
+                      k === index ? {...w, t: text.trim() || w.t, edited: true, c: 1} : w);
+                    return {...pg, words};
+                  }));
+                  setWordEdit(null);
+                }}>
+                <Icon name="check" size={18} color="#fff" />
+                <Text style={s.primaryBtnText}>تثبيت</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setWordEdit(null)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
 
     </View>
   );
