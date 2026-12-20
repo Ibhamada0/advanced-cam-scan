@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.3';
+const APP_VERSION = '4.4';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -442,6 +442,7 @@ export default function App() {
   const [colorTheme, setColorTheme] = useState('green');
   const [appearance, setAppearance] = useState<'light' | 'dark' | 'system'>('light');
   const [ocrLang, setOcrLang] = useState('ara');
+  const [aiMode, setAiMode] = useState('auto');
   const activeTheme = THEMES.find(x => x.key === colorTheme) || THEMES[0];
   const darkMode = appearance === 'dark' || (appearance === 'system' && systemScheme === 'dark');
   const t: Theme = darkMode ? activeTheme.palettes.dark : activeTheme.palettes.light;
@@ -629,6 +630,9 @@ export default function App() {
             setAppearance('light');
           }
           setOcrLang(s.ocrLang || 'ara');
+          const savedAiMode = ['auto', 'fast', 'balanced', 'max'].includes(s.aiMode) ? s.aiMode : 'auto';
+          setAiMode(savedAiMode);
+          Native.setAiMode?.(savedAiMode).catch(() => {});
           // v2.3 quality fix: aggressive auto-enhance was destroying scans.
           // Force it OFF once for existing users; they can re-enable the new
           // gentle version manually in Settings.
@@ -652,8 +656,8 @@ export default function App() {
 
   useEffect(() => {
     if (!hydrated) return;
-    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, colorTheme, appearance, themeChoice: colorTheme, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash, qualityFixV23: true})).catch(() => {});
-  }, [hydrated, docs, folders, colorTheme, appearance, ocrLang, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
+    AsyncStorage.setItem('advancedcamscan.state.v2', JSON.stringify({docs, folders, colorTheme, appearance, themeChoice: colorTheme, ocrLang, aiMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash, qualityFixV23: true})).catch(() => {});
+  }, [hydrated, docs, folders, colorTheme, appearance, ocrLang, aiMode, autoEnhance, autoEnhanceScanned, defaultPageSize, pdfQuality, defaultWatermark, pinHash]);
 
   useEffect(() => {
     fade.setValue(0);
@@ -1809,6 +1813,24 @@ export default function App() {
       </View>
       <SettingRow icon="moon" title="الوضع الليلي" sub="مفتاح سريع — لا يتأثر بتغيير لون الثيم" value={darkMode} onToggle={toggleDark} />
       <View style={s.infoCard}>
+        <Text style={s.infoTitle}>نماذج الذكاء الاصطناعي</Text>
+        <Text style={s.infoText}>ثلاثة نماذج DocAligner تعمل أوفلاين بالكامل داخل التطبيق، كل نموذج لمهمته: LCNet100 السريع (2.4MB) للتحديد الحي، FastViT-T8 المتوازن (3.6MB)، وFastViT-SA24 الأقوى (25MB) للقص النهائي بعد الالتقاط والاستيراد، مع محرك كلاسيكي احتياطي عند ضعف الثقة.</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
+          {([['auto', 'تلقائي ذكي'], ['fast', 'سريع'], ['balanced', 'متوازن'], ['max', 'أقصى دقة']] as const).map(([key, label]) => (
+            <Chip key={key} label={label} active={aiMode === key} onPress={() => {
+              setAiMode(key);
+              Native.setAiMode?.(key).catch(() => {});
+            }} />
+          ))}
+        </View>
+        <Text style={[s.infoText, {marginTop: 10}]}>
+          {aiMode === 'auto' ? 'تلقائي ذكي: تحديد حي سريع بـ LCNet100 وقص نهائي بأقوى نموذج SA24 مع تسلسل احتياطي.'
+            : aiMode === 'fast' ? 'سريع: LCNet100 للتحديد والقص — أخف على البطارية والأجهزة الضعيفة.'
+            : aiMode === 'balanced' ? 'متوازن: تحديد حي بـ FastViT-T8 وقص نهائي بـ SA24.'
+            : 'أقصى دقة: SA24 الأقوى للتحديد الحي والقص معًا — أثقل على البطارية.'}
+        </Text>
+      </View>
+      <View style={s.infoCard}>
         <Text style={s.infoTitle}>لغة استخراج النص OCR</Text>
         <Text style={s.infoText}>العربي Tesseract والإنجليزي ML Kit — على الجهاز بدون إنترنت.</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
@@ -1927,9 +1949,10 @@ export default function App() {
         <Text style={s.infoText}>
           كاميرا المسح داخل التطبيق بـ CameraX مع قص تلقائي، ومسح QR بـ ML Kit وZXing (Apache-2.0)، واستخراج النص يدعم العربية
           (Tesseract) والإنجليزية (ML Kit) على الجهاز، وأفضل دقة للنص العربي المطبوع الواضح.
-          تحديد زوايا المستند بنموذج ذكاء اصطناعي صغير يعمل أوفلاين بالكامل داخل التطبيق:
-          DocAligner LCNet100 من DocsaidLab (Apache-2.0، حوالي 2.4MB) بمحرك TensorFlow Lite،
-          مع محرك كشف كلاسيكي احتياطي عند ضعف ثقة النموذج. لا صور تُرفع لأي خادم.
+          تحديد زوايا المستند بثلاثة نماذج ذكاء اصطناعي DocAligner من DocsaidLab (Apache-2.0)
+          تعمل أوفلاين بالكامل بمحرك TensorFlow Lite: LCNet100 (حوالي 2.4MB) للتحديد الحي السريع،
+          FastViT-T8 (حوالي 3.6MB) للتوازن، وFastViT-SA24 الأقوى (حوالي 25MB) للقص النهائي،
+          مع اختيار الوضع من الإعدادات ومحرك كشف كلاسيكي احتياطي عند ضعف الثقة. لا صور تُرفع لأي خادم.
         </Text>
       </View>
     </ScrollView>

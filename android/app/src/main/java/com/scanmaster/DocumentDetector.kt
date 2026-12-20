@@ -46,7 +46,11 @@ object DocumentDetector {
     private val FULL_FRAME = floatArrayOf(0.02f, 0.02f, 0.98f, 0.02f, 0.98f, 0.98f, 0.02f, 0.98f)
     private const val CONFIDENCE_THRESHOLD = 0.50f
 
-    fun detect(bitmap: Bitmap): Result = detect(bitmap, 640, null)
+    /** Final capture/import detection (strongest-model cascade). */
+    fun detect(bitmap: Bitmap): Result {
+        AiDocumentDetector.detectFinal(bitmap)?.let { return it }
+        return detectClassical(bitmap, 640, null)
+    }
 
     /**
      * [maxDim] caps the working resolution (live analysis passes ~440 for
@@ -55,13 +59,13 @@ object DocumentDetector {
      * so the outline stays glued to the same page over patterned desks and
      * keyboards instead of hopping to a neighbouring rectangle.
      */
+    /** Live-outline detection (mode's live model, see AiDocumentDetector). */
     fun detect(bitmap: Bitmap, maxDim: Int, priorQuad: FloatArray?): Result {
-        // Offline AI model first (DocAligner LCNet100, bundled TFLite):
-        // semantic corner heatmaps stay glued to the page over patterned
-        // cloth, keyboards and shadows where classical edges get confused.
-        // Any doubt (low peaks, implausible geometry, model unavailable)
-        // falls through to the classical multi-strategy engine below.
-        AiDocumentDetector.detect(bitmap)?.let { return it }
+        AiDocumentDetector.detectLive(bitmap)?.let { return it }
+        return detectClassical(bitmap, maxDim, priorQuad)
+    }
+
+    private fun detectClassical(bitmap: Bitmap, maxDim: Int, priorQuad: FloatArray?): Result {
         val scale = maxDim.toFloat() / max(bitmap.width, bitmap.height)
         val bmp = if (scale < 1f) Bitmap.createScaledBitmap(
             bitmap,

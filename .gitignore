@@ -92,3 +92,4 @@ build.log
 build-loop.log
 gradle-*.log
 prefetch.log
+.model-work/

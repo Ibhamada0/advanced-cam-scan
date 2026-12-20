@@ -102,6 +102,12 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     fun removeListeners(count: Double) { /* required for DeviceEventEmitter */ }
 
     @ReactMethod
+    fun setAiMode(mode: String, promise: Promise) {
+        AiDocumentDetector.setMode(reactApplicationContext, mode)
+        promise.resolve(AiDocumentDetector.mode)
+    }
+
+    @ReactMethod
     fun cancelUpdateDownload(promise: Promise) {
         updateCancelled = true
         try { updateConnection?.disconnect() } catch (e: Exception) {}

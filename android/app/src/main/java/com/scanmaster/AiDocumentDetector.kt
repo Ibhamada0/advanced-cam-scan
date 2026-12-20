@@ -3,6 +3,7 @@ package com.scanmaster
 import android.content.Context
 import android.graphics.Bitmap
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.GpuDelegate
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -13,108 +14,200 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Offline AI document corner detector.
- *
- * Model: DocAligner LCNet100 corner-heatmap regressor by DocsaidLab
- * (https://github.com/DocsaidLab/DocAligner), Apache-2.0, converted to
- * TensorFlow Lite FP16 (~2.4 MB) and bundled in assets — inference runs
+ * Offline AI document corner detectors — three DocAligner models by
+ * DocsaidLab (https://github.com/DocsaidLab/DocAligner), Apache-2.0,
+ * converted to TensorFlow Lite and bundled in assets. Inference runs
  * entirely on-device with no network access at runtime.
  *
+ * Each model does the task it is best at, chosen by the user's AI mode
+ * (Settings → نماذج الذكاء الاصطناعي):
+ *  - LCNet100 (~2.4 MB FP16): fastest, live outline in auto/fast modes.
+ *  - FastViT-T8 (~3.6 MB INT8): balanced live outline.
+ *  - FastViT-SA24 (~25 MB mixed INT8/FP32): strongest (SmartDoc JI
+ *    0.9937), final capture/import crop, and live outline in max mode.
+ * Final detection cascades SA24 → T8 → LC100 by confidence, then the
+ * classical [DocumentDetector] engine, so a model unsure on one scene
+ * is covered by the next. Any failure returns null.
+ *
  * Input 256x256 RGB normalized to [0,1]; output four 128x128 heatmaps
- * (TL, TR, BR, BL). Corners are the heatmap peaks refined by a local
- * soft-argmax; peak height is the per-corner confidence. On scenes with
- * no document the peaks collapse to ~0.005, on real pages they are
- * typically 0.65-0.95, which makes the accept threshold reliable.
- * Any failure returns null and the classical [DocumentDetector] engine
- * takes over, so the AI can only improve detection, never break it.
+ * (TL, TR, BR, BL). Corners are heatmap peaks refined by local
+ * soft-argmax; peak height is per-corner confidence (no-document
+ * scenes collapse to ~0.005-0.09, real pages are typically 0.65-0.95).
  */
 object AiDocumentDetector {
 
-    private const val MODEL_ASSET = "docaligner_lcnet100.tflite"
+    enum class Model(val asset: String) {
+        LC100("docaligner_lcnet100.tflite"),
+        T8("docaligner_fastvit_t8.tflite"),
+        SA24("docaligner_fastvit_sa24.tflite")
+    }
+
+    /** auto = LC100 live + SA24 final; fast = LC100 only;
+     *  balanced = T8 live + SA24 final; max = SA24 everywhere. */
+    @Volatile var mode: String = "auto"
+        private set
+
     private const val INPUT = 256
     private const val HEAT = 128
+    private const val PREFS = "advancedcamscan.ai"
+    private const val KEY_MODE = "ai_mode"
 
-    @Volatile private var interpreter: Interpreter? = null
-    @Volatile private var initFailed = false
+    private var appContext: Context? = null
+    private val interpreters = HashMap<Model, Interpreter?>()
+    private val gpuDelegates = HashMap<Model, GpuDelegate>()
+    private val failed = HashSet<Model>()
 
     fun init(context: Context) {
-        if (interpreter != null || initFailed) return
-        synchronized(this) {
-            if (interpreter != null || initFailed) return
+        appContext = context.applicationContext
+        mode = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_MODE, "auto") ?: "auto"
+        // Warm the live model for the current mode in the background.
+        Thread { interpreter(liveModel()) }.start()
+    }
+
+    fun setMode(context: Context, newMode: String) {
+        mode = if (newMode in listOf("auto", "fast", "balanced", "max")) newMode else "auto"
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_MODE, mode).apply()
+        Thread { interpreter(liveModel()) }.start()
+    }
+
+    private fun liveModel(): Model = when (mode) {
+        "balanced" -> Model.T8
+        "max" -> Model.SA24
+        else -> Model.LC100
+    }
+
+    private fun finalCascade(): List<Model> = when (mode) {
+        "fast" -> listOf(Model.LC100)
+        else -> listOf(Model.SA24, Model.T8, Model.LC100)
+    }
+
+    @Synchronized
+    private fun interpreter(model: Model): Interpreter? {
+        if (model in failed) return null
+        interpreters[model]?.let { return it }
+        val ctx = appContext ?: return null
+        // Delegate chain: GPU → NNAPI → CPU. Creation can succeed while
+        // an op still fails at run time; detect() retries on CPU then.
+        for (kind in listOf("gpu", "nnapi", "cpu")) {
             try {
-                val fd = context.assets.openFd(MODEL_ASSET)
+                val fd = ctx.assets.openFd(model.asset)
                 val buffer = FileInputStream(fd.fileDescriptor).channel.map(
                     FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength
                 )
                 val options = Interpreter.Options().apply { setNumThreads(3) }
-                interpreter = Interpreter(buffer, options)
+                if (kind == "gpu") {
+                    val gpu = GpuDelegate()
+                    gpuDelegates[model] = gpu
+                    options.addDelegate(gpu)
+                } else if (kind == "nnapi") {
+                    options.setUseNNAPI(true)
+                }
+                val interp = Interpreter(buffer, options)
+                interpreters[model] = interp
+                return interp
             } catch (e: Exception) {
-                initFailed = true
+                gpuDelegates.remove(model)?.close()
+            }
+        }
+        failed.add(model)
+        return null
+    }
+
+    @Synchronized
+    private fun dropInterpreter(model: Model) {
+        try { interpreters.remove(model)?.close() } catch (e: Exception) {}
+        try { gpuDelegates.remove(model)?.close() } catch (e: Exception) {}
+    }
+
+    /** Live-outline detection with the mode's live model. */
+    fun detectLive(bitmap: Bitmap): DocumentDetector.Result? =
+        detect(bitmap, liveModel())
+
+    /** Final capture/import detection: cascade by confidence. */
+    fun detectFinal(bitmap: Bitmap): DocumentDetector.Result? {
+        var best: DocumentDetector.Result? = null
+        for (model in finalCascade()) {
+            val r = detect(bitmap, model) ?: continue
+            if (best == null || r.confidence > best.confidence) best = r
+            if (r.confidence >= 0.92f) break
+        }
+        return best
+    }
+
+    @Synchronized
+    fun detect(bitmap: Bitmap, model: Model): DocumentDetector.Result? {
+        var interp = interpreter(model) ?: return null
+        return try {
+            runModel(interp, bitmap)
+        } catch (e: Exception) {
+            // Delegate op failure at run time: rebuild on plain CPU once.
+            dropInterpreter(model)
+            try {
+                val ctx = appContext ?: return null
+                val fd = ctx.assets.openFd(model.asset)
+                val buffer = FileInputStream(fd.fileDescriptor).channel.map(
+                    FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength
+                )
+                interp = Interpreter(buffer, Interpreter.Options().apply { setNumThreads(3) })
+                interpreters[model] = interp
+                runModel(interp, bitmap)
+            } catch (e2: Exception) {
+                failed.add(model)
+                null
             }
         }
     }
 
-    val ready: Boolean get() = interpreter != null
-
-    /**
-     * Detect document corners in [bitmap]. Returns a normalized quad
-     * (TL, TR, BR, BL) with confidence, or null when the model is
-     * unavailable, unsure, or the quad geometry is implausible.
-     */
-    @Synchronized
-    fun detect(bitmap: Bitmap): DocumentDetector.Result? {
-        val interp = interpreter ?: return null
-        return try {
-            val scaled = Bitmap.createScaledBitmap(bitmap, INPUT, INPUT, true)
-            val px = IntArray(INPUT * INPUT)
-            scaled.getPixels(px, 0, INPUT, 0, 0, INPUT, INPUT)
-            if (scaled !== bitmap) scaled.recycle()
-            val input = ByteBuffer.allocateDirect(INPUT * INPUT * 3 * 4)
-                .order(ByteOrder.nativeOrder())
-            for (c in px) {
-                input.putFloat(((c shr 16) and 0xFF) / 255f)
-                input.putFloat(((c shr 8) and 0xFF) / 255f)
-                input.putFloat((c and 0xFF) / 255f)
-            }
-            input.rewind()
-            val output = Array(1) { Array(HEAT) { Array(HEAT) { FloatArray(4) } } }
-            interp.run(input, output)
-            val heat = output[0]
-
-            val quad = FloatArray(8)
-            var minPeak = 1f
-            var sumPeak = 0f
-            for (corner in 0 until 4) {
-                var bestX = 0; var bestY = 0; var best = -1f
-                for (y in 0 until HEAT) for (x in 0 until HEAT) {
-                    val v = heat[y][x][corner]
-                    if (v > best) { best = v; bestX = x; bestY = y }
-                }
-                // Local soft-argmax for sub-cell precision.
-                var wx = 0.0; var wy = 0.0; var wSum = 0.0
-                for (dy in -2..2) for (dx in -2..2) {
-                    val x = bestX + dx; val y = bestY + dy
-                    if (x !in 0 until HEAT || y !in 0 until HEAT) continue
-                    val wgt = max(0f, heat[y][x][corner]).toDouble()
-                    wx += x * wgt; wy += y * wgt; wSum += wgt
-                }
-                val cx = if (wSum > 0) (wx / wSum).toFloat() else bestX.toFloat()
-                val cy = if (wSum > 0) (wy / wSum).toFloat() else bestY.toFloat()
-                quad[corner * 2] = ((cx + 0.5f) / HEAT).coerceIn(0f, 1f)
-                quad[corner * 2 + 1] = ((cy + 0.5f) / HEAT).coerceIn(0f, 1f)
-                minPeak = min(minPeak, best)
-                sumPeak += best
-            }
-            val meanPeak = sumPeak / 4f
-            if (minPeak < 0.35f || meanPeak < 0.55f) return null
-            if (!geometrySane(quad)) return null
-            // Map model confidence onto the app's scale; a confident AI
-            // quad should clear the auto-capture bar (0.62) comfortably.
-            val confidence = (0.55f + 0.45f * meanPeak).coerceIn(0f, 0.99f)
-            DocumentDetector.Result(quad, true, confidence)
-        } catch (e: Exception) {
-            null
+    private fun runModel(interp: Interpreter, bitmap: Bitmap): DocumentDetector.Result? {
+        val scaled = Bitmap.createScaledBitmap(bitmap, INPUT, INPUT, true)
+        val px = IntArray(INPUT * INPUT)
+        scaled.getPixels(px, 0, INPUT, 0, 0, INPUT, INPUT)
+        if (scaled !== bitmap) scaled.recycle()
+        val input = ByteBuffer.allocateDirect(INPUT * INPUT * 3 * 4)
+            .order(ByteOrder.nativeOrder())
+        for (c in px) {
+            input.putFloat(((c shr 16) and 0xFF) / 255f)
+            input.putFloat(((c shr 8) and 0xFF) / 255f)
+            input.putFloat((c and 0xFF) / 255f)
         }
+        input.rewind()
+        val output = Array(1) { Array(HEAT) { Array(HEAT) { FloatArray(4) } } }
+        interp.run(input, output)
+        val heat = output[0]
+
+        val quad = FloatArray(8)
+        var minPeak = 1f
+        var sumPeak = 0f
+        for (corner in 0 until 4) {
+            var bestX = 0; var bestY = 0; var best = -1f
+            for (y in 0 until HEAT) for (x in 0 until HEAT) {
+                val v = heat[y][x][corner]
+                if (v > best) { best = v; bestX = x; bestY = y }
+            }
+            // Local soft-argmax for sub-cell precision.
+            var wx = 0.0; var wy = 0.0; var wSum = 0.0
+            for (dy in -2..2) for (dx in -2..2) {
+                val x = bestX + dx; val y = bestY + dy
+                if (x !in 0 until HEAT || y !in 0 until HEAT) continue
+                val wgt = max(0f, heat[y][x][corner]).toDouble()
+                wx += x * wgt; wy += y * wgt; wSum += wgt
+            }
+            val cx = if (wSum > 0) (wx / wSum).toFloat() else bestX.toFloat()
+            val cy = if (wSum > 0) (wy / wSum).toFloat() else bestY.toFloat()
+            quad[corner * 2] = ((cx + 0.5f) / HEAT).coerceIn(0f, 1f)
+            quad[corner * 2 + 1] = ((cy + 0.5f) / HEAT).coerceIn(0f, 1f)
+            minPeak = min(minPeak, best)
+            sumPeak += best
+        }
+        val meanPeak = sumPeak / 4f
+        if (minPeak < 0.35f || meanPeak < 0.55f) return null
+        if (!geometrySane(quad)) return null
+        // Map model confidence onto the app's scale; a confident AI
+        // quad should clear the auto-capture bar (0.62) comfortably.
+        val confidence = (0.55f + 0.45f * meanPeak).coerceIn(0f, 0.99f)
+        return DocumentDetector.Result(quad, true, confidence)
     }
 
     /** Reject degenerate quads (e.g. white-on-white corner collapse). */
