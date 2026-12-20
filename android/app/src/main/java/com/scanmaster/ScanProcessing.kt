@@ -217,8 +217,10 @@ object ScanProcessing {
         return bmp
     }
 
-    fun detectCorners(path: String): Pair<FloatArray, Boolean> {
-        val full = loadBitmap(path, 900)
+    fun detectCorners(path: String): Pair<FloatArray, Boolean> =
+        detectCornersBitmap(loadBitmap(path, 900))
+
+    fun detectCornersBitmap(full: Bitmap): Pair<FloatArray, Boolean> {
         val w = full.width; val h = full.height
         val px = IntArray(w * h); full.getPixels(px, 0, w, 0, 0, w, h)
         val gray = FloatArray(w * h)

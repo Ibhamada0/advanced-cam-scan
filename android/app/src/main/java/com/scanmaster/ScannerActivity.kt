@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -72,6 +74,15 @@ class ScannerActivity : AppCompatActivity() {
 
     private var mode = "document"
     private var batch = false
+    private var autoCapture = true
+    @Volatile private var detectedQuad: FloatArray? = null
+    private var stableCount = 0
+    private var lastQuad: FloatArray? = null
+    private var lastAutoAt = 0L
+    private var needQuadReset = false
+    private var lastAnalysisAt = 0L
+    private lateinit var guideView: GuideView
+    private lateinit var autoBtn: Button
     private var torchOn = false
     private var busy = false
     private val pages = mutableListOf<Page>()
@@ -159,7 +170,8 @@ class ScannerActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         root.addView(previewView)
-        root.addView(GuideView(this).apply {
+        guideView = GuideView(this)
+        root.addView(guideView.apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         })
@@ -231,6 +243,8 @@ class ScannerActivity : AppCompatActivity() {
         strip.addView(scroll)
         batchBtn = chip("") { batch = !batch; refreshUi() }
         strip.addView(batchBtn)
+        autoBtn = chip("") { autoCapture = !autoCapture; stableCount = 0; refreshUi() }
+        strip.addView(autoBtn)
         bottom.addView(strip)
 
         // Capture row
@@ -380,6 +394,8 @@ class ScannerActivity : AppCompatActivity() {
         }
         batchBtn.text = if (batch) "Batch شغال" else "Batch مقفول"
         batchBtn.background = pill(if (batch) Color.rgb(37, 99, 235) else Color.argb(90, 255, 255, 255))
+        autoBtn.text = if (autoCapture) "تلقائي شغال" else "تلقائي مقفول"
+        autoBtn.background = pill(if (autoCapture) Color.rgb(22, 163, 74) else Color.argb(90, 255, 255, 255))
         flashBtn.background = pill(if (torchOn) Color.rgb(217, 164, 32) else Color.argb(140, 0, 0, 0))
         countText.text = "${pages.size} صورة"
         thumbsRow.removeAllViews()
@@ -424,6 +440,7 @@ class ScannerActivity : AppCompatActivity() {
                     .build()
                 analysis.setAnalyzer(executor) { proxy ->
                     try {
+                        if (mode != "qr") analyzeDocument(proxy)
                         if (mode == "qr" && !qrDone && qrBusy.compareAndSet(false, true)) {
                             val media = proxy.image
                             if (media != null) {
@@ -456,6 +473,50 @@ class ScannerActivity : AppCompatActivity() {
                 showError("تعذر تشغيل الكاميرا:\n${e.message ?: e.javaClass.simpleName}\nجرّب إعادة المحاولة أو اقفل أي تطبيق بيستخدم الكاميرا", false)
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun analyzeDocument(proxy: androidx.camera.core.ImageProxy) {
+        val now = System.currentTimeMillis()
+        if (now - lastAnalysisAt < 300 || busy || reviewOverlay.visibility == View.VISIBLE) return
+        lastAnalysisAt = now
+        try {
+            val plane = proxy.planes[0]
+            val w = proxy.width; val h = proxy.height
+            val step = maxOf(1, maxOf(w, h) / 480)
+            val sw = w / step; val sh = h / step
+            val pixels = IntArray(sw * sh)
+            val buf = plane.buffer
+            for (y in 0 until sh) for (x in 0 until sw) {
+                val idx = (y * step) * plane.rowStride + (x * step) * plane.pixelStride
+                val v = if (idx < buf.capacity()) buf.get(idx).toInt() and 0xFF else 0
+                pixels[y * sw + x] = Color.rgb(v, v, v)
+            }
+            var bmp = Bitmap.createBitmap(pixels, sw, sh, Bitmap.Config.ARGB_8888)
+            val rot = proxy.imageInfo.rotationDegrees
+            if (rot != 0) {
+                val m = Matrix().apply { postRotate(rot.toFloat()) }
+                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                bmp.recycle(); bmp = rotated
+            }
+            val (quad, detected) = ScanProcessing.detectCornersBitmap(bmp)
+            if (!detected) {
+                detectedQuad = null; stableCount = 0; lastQuad = null; needQuadReset = false
+                runOnUiThread { guideView.invalidate() }
+                return
+            }
+            detectedQuad = quad
+            val prev = lastQuad
+            val movement = if (prev == null) 1f else (0 until 8).maxOf { kotlin.math.abs(quad[it] - prev[it]) }
+            if (needQuadReset && movement > 0.08f) needQuadReset = false
+            stableCount = if (prev != null && movement < 0.02f) stableCount + 1 else 0
+            lastQuad = quad
+            runOnUiThread { guideView.invalidate() }
+            if (autoCapture && !needQuadReset && stableCount >= 3 &&
+                now - lastAutoAt > 2500) {
+                lastAutoAt = now; needQuadReset = true; stableCount = 0
+                runOnUiThread { toast("ثبات المستند — التقاط تلقائي"); capture() }
+            }
+        } catch (e: Exception) { /* keep preview running */ }
     }
 
     private fun toggleFlash() {
@@ -652,6 +713,19 @@ class ScannerActivity : AppCompatActivity() {
             phase = (phase + 0.008f) % 1f
             val y = top + (bottom - top) * phase
             canvas.drawLine(left + dp(14), y, right - dp(14), y, linePaint)
+            detectedQuad?.let { q ->
+                val path = android.graphics.Path()
+                for (i in 0 until 4) {
+                    val x = q[i * 2] * width; val yy = q[i * 2 + 1] * height
+                    if (i == 0) path.moveTo(x, yy) else path.lineTo(x, yy)
+                }
+                path.close()
+                canvas.drawPath(path, android.graphics.Paint().apply {
+                    color = Color.argb(60, 34, 197, 94); style = android.graphics.Paint.Style.FILL })
+                canvas.drawPath(path, android.graphics.Paint().apply {
+                    color = Color.rgb(34, 197, 94); style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = dp(4).toFloat(); isAntiAlias = true })
+            }
             postInvalidateDelayed(40)
         }
     }
