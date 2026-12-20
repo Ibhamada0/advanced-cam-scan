@@ -2,6 +2,8 @@
 
 **Advanced Cam Scan (ACS)** is a smart, professional document scanner for Android — Arabic-first RTL interface, automatic page detection and cropping, pro photo editing, and export to many formats including **Word**. Fully on-device: no account, no cloud, no ads.
 
+> v3.1 fixes the black camera preview (CameraX lifecycle binding), shows a clear permission/error message with a settings shortcut instead of a silent black screen, and tidies the camera layout: all modes visible, guide frame above the modes row, animated scan line.
+
 > Developed by **IBHAMADA**
 
 [![Build Android APK](https://github.com/Ibhamada0/advanced-cam-scan/actions/workflows/android.yml/badge.svg)](https://github.com/Ibhamada0/advanced-cam-scan/actions/workflows/android.yml)
