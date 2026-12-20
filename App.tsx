@@ -40,13 +40,13 @@ const Native = NativeModules.ScanNative;
 const ScanCameraView: any = requireNativeComponent('ScanCameraView');
 type CamPage = {path: string; originalPath: string; corners: number[]};
 const CAM_MODES = [
-  ['document', 'scan', 'مستند', 'حط المستند على سطح مستوٍ وخليه كله جوه الإطار'],
+  ['document', 'scan', 'مستند', 'خلّي المستند كله جوه الإطار'],
   ['id', 'id', 'بطاقة', 'صوّر وجه البطاقة الأول وبعدين ظهرها'],
-  ['passport', 'passport', 'باسبور', 'افتح صفحة البيانات وخليها مستوية من غير لمعة'],
+  ['passport', 'passport', 'باسبور', 'صفحة البيانات مستوية بدون لمعة'],
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
-  ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود واضغط التقاط'],
+  ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '3.0';
+const APP_VERSION = '3.1';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -485,6 +485,16 @@ export default function App() {
   const [updateProgress, setUpdateProgress] = useState({downloaded: 0, total: 0, percent: 0, speedBps: 0, etaSec: -1});
   const [updateError, setUpdateError] = useState('');
   const fade = useRef(new Animated.Value(0)).current;
+  const scanLine = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!camOpen || camReview) return;
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(scanLine, {toValue: 1, duration: 1600, useNativeDriver: false}),
+      Animated.timing(scanLine, {toValue: 0, duration: 1600, useNativeDriver: false}),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [camOpen, camReview, scanLine]);
   const fabScale = useRef(new Animated.Value(1)).current;
 
   const showToast = useCallback((msg: string) => {
@@ -837,8 +847,9 @@ export default function App() {
         {title: 'إذن الكاميرا', message: 'Advanced Cam Scan محتاج الكاميرا عشان يمسح المستندات',
          buttonPositive: 'سماح', buttonNegative: 'إلغاء'});
       if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-        Alert.alert('إذن الكاميرا مرفوض', 'فعّل إذن الكاميرا من إعدادات الجهاز أو استورد صور من المعرض.',
-          [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
+        Alert.alert('إذن الكاميرا مرفوض', 'فعّل إذن الكاميرا من إعدادات التطبيق أو استورد صور من المعرض.',
+          [{text: 'فتح الإعدادات', onPress: () => Linking.openSettings()},
+           {text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
         return;
       }
     }
@@ -1758,11 +1769,12 @@ export default function App() {
             <>
               <ScanCameraView style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0}} />
               {/* guide frame */}
-              <View pointerEvents="none" style={{position: 'absolute', top: '16%', start: '7%', end: '7%',
-                aspectRatio: camMode === 'id' ? 1.586 : camMode === 'passport' ? 1.42 : camMode === 'book' ? 1.35 : camMode === 'qr' ? 1 : 0.72,
-                maxHeight: '52%', alignSelf: 'center', borderWidth: 2.5, borderColor: 'rgba(255,255,255,0.9)',
-                borderRadius: 18}}>
-                <View style={{position: 'absolute', start: 0, end: 0, top: '50%', height: 2, backgroundColor: t.primary, opacity: 0.85}} />
+              <View pointerEvents="none" style={{position: 'absolute', top: '15%', start: '8%', end: '8%',
+                height: camMode === 'document' ? '42%' : camMode === 'qr' ? '34%' : '30%',
+                borderWidth: 2.5, borderColor: 'rgba(255,255,255,0.9)', borderRadius: 18, overflow: 'hidden'}}>
+                <Animated.View style={{position: 'absolute', start: 10, end: 10, height: 2.5, borderRadius: 2,
+                  backgroundColor: t.primary, opacity: 0.9,
+                  top: scanLine.interpolate({inputRange: [0, 1], outputRange: ['4%', '94%']})}} />
               </View>
               {/* top bar */}
               <View style={{flexDirection: 'row', alignItems: 'center', paddingTop: 44, paddingHorizontal: 16, gap: 10}}>
@@ -1785,23 +1797,21 @@ export default function App() {
                 </Pressable>
               </View>
               {/* modes row — always visible on camera page */}
-              <View style={{position: 'absolute', bottom: 218, start: 0, end: 0}}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{gap: 8, paddingHorizontal: 14, justifyContent: 'center', flexGrow: 1}}>
+              <View style={{position: 'absolute', bottom: 222, start: 0, end: 0,
+                flexDirection: 'row', justifyContent: 'center', gap: 6, paddingHorizontal: 8}}>
                   {CAM_MODES.map(([key, icon, label]) => {
                     const active = camMode === key;
                     return (
                       <Pressable key={key} onPress={() => setCamMode(key)} style={{
-                        flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14,
-                        paddingVertical: 9, borderRadius: 999,
+                        flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10,
+                        paddingVertical: 8, borderRadius: 999,
                         backgroundColor: active ? t.primary : 'rgba(0,0,0,0.55)',
                         borderWidth: 1, borderColor: active ? t.primary : 'rgba(255,255,255,0.4)'}}>
-                        <Icon name={icon} size={16} color="#fff" />
-                        <Text style={{color: '#fff', fontWeight: '900', fontSize: 13}}>{label}</Text>
+                        <Icon name={icon} size={15} color="#fff" />
+                        <Text style={{color: '#fff', fontWeight: '900', fontSize: 12}}>{label}</Text>
                       </Pressable>
                     );
                   })}
-                </ScrollView>
               </View>
               {/* bottom controls */}
               <View style={{position: 'absolute', bottom: 0, start: 0, end: 0, paddingBottom: 26, paddingTop: 12,
