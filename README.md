@@ -2,7 +2,7 @@
 
 **Advanced Cam Scan (ACS)** is a smart, professional document scanner for Android — Arabic-first RTL interface, automatic page detection and cropping, pro photo editing, and export to many formats including **Word**. Fully on-device: no account, no cloud, no ads.
 
-> v3.2 moves the scanner to a full native Android Activity (CameraX) after the React Native-embedded preview stayed black and the torch did not respond on a Galaxy S23 Ultra despite granted permission. The native camera screen keeps all modes visible, Batch inside normal scanning, count + thumbnails with review/edit/delete, a working torch + capture flash, and shows the real error with retry instead of a silent black preview.
+> v3.3 moves the scanner to a full native Android Activity (CameraX) after the React Native-embedded preview stayed black and the torch did not respond on a Galaxy S23 Ultra despite granted permission. The native camera screen keeps all modes visible, Batch inside normal scanning, count + thumbnails with review/edit/delete, a working torch + capture flash, and shows the real error with retry instead of a silent black preview.
 
 > Developed by **IBHAMADA**
 
@@ -77,7 +77,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 
 ## ⬇️ التحميل
 
-نزّل أحدث نسخة من **[Releases](https://github.com/Ibhamada0/advanced-cam-scan/releases/latest)**. التطبيق بيتحقق من التحديثات تلقائيًا عند الفتح، وتقدر تتحقق يدويًا من **حول التطبيق ← التحقق من التحديثات**. نافذة تحديث احترافية تعرض الإصدار الجديد والحالي وحجم التحميل وتاريخ الإصدار وملاحظات التحديث، وأثناء التنزيل شريط تقدم بالنسبة والمساحة المنزلة من الحجم الكلي وسرعة النت والوقت المتبقي، مع إلغاء وإعادة محاولة. التحديث بيتنزّل من GitHub ويتثبّت فوق النسخة الحالية.
+نزّل أحدث نسخة من **[Releases](https://github.com/Ibhamada0/advanced-cam-scan/releases/latest)**. التطبيق بيتحقق من التحديثات تلقائيًا عند الفتح، وتقدر تتحقق يدويًا من **حول التطبيق ← التحقق من التحديثات**. نافذة تحديث احترافية تعرض الإصدار الجديد والحالي وحجم التحميل وتاريخ الإصدار وملاحظات التحديث، وعند التحديث يفتح رابط التنزيل الرسمي في المتصفح (بدون إذن تثبيت حزم، توافقًا مع Play Protect) ويتثبّت فوق النسخة الحالية.
 
 ## ✨ المميزات
 
@@ -91,7 +91,7 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 - **مركز تصدير**: PDF بمقاسات وجودات مختلفة وطباعة، JPG وPNG وWEBP، نص TXT، **Word DOCX**، وZIP شامل.
 - **استخراج نص OCR عربي** على الجهاز بمحرك Tesseract بدون إنترنت، وإنجليزي بـ ML Kit، مع اختيار اللغة (عربي/إنجليزي/عربي+إنجليزي) وتصدير Word باتجاه RTL سليم.
 - **ثيمات كتير**: المظهر (فاتح/ليلي/حسب الجهاز، والافتراضي فاتح) منفصل تمامًا عن لون الثيم (أخضر، أزرق، بنفسجي، برتقالي، وردي، ذهبي، أسود) — تغيير اللون لا يفعّل الليلي أبدًا، وواجهة جديدة كليًا من الإصدار 2.5 مع إصلاحات تخطيط في 2.6 وسحب زوايا قص ثابت وسلس في 2.7 بدون قفز أو اهتزاز: هيدر بتدرّج لوني وإحصائيات حية، أزرار مسح سريعة زجاجية، بطاقات بظلال ناعمة، شريط سفلي عائم وزر مسح متدرّج بارز في المنتصف، وخط **Tajawal** العربي الاحترافي مضمّن داخل التطبيق.
-- **تحديث احترافي من داخل التطبيق** من GitHub بشريط تقدم وسرعة تحميل ووقت متبقي، وأيقونة ملكية زرقاء فاخرة بلمسة ذهبية، وحفظ محلي كامل.
+- **تحديث احترافي من داخل التطبيق** من GitHub عبر المتصفح بدون إذن تثبيت حزم، وأيقونة ملكية زرقاء فاخرة بلمسة ذهبية، وحفظ محلي كامل.
 
 ## ⚠️ حدود معروفة
 
@@ -113,3 +113,17 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 - Edge-detection pipeline follows the classic blur → Sobel/Canny → contour/hull → quad approach used by MIT-licensed scanners such as PocketScan; implemented in plain Kotlin without bundling OpenCV.
 
 Evaluated and not adopted: GPL/AGPL scanners (ScanLens, PixelScan/FairScan model, Scanly, iText) for license incompatibility with this MIT project; OpenCV Android (~30MB native) and PP-OCR Arabic (Android 13+/arm64-only, occasional updates) for size/compatibility; ML Kit modal scanner wrappers (react-native-document-scanner-plugin, MIT) because the in-app camera replaces the modal flow; zynkware Document-Scanning SDK (MIT but unmaintained since 2020, old OpenCV).
+
+
+## Google Play Protect
+
+Advanced Cam Scan is distributed outside Google Play and is not yet registered
+with Google's Android developer verification, so Play Protect may show a
+warning when installing the APK. To reduce false-positive risk the app does
+**not** request `REQUEST_INSTALL_PACKAGES` or storage permissions; in-app
+updates open the official GitHub release asset in your browser instead of
+installing packages itself. Only install from the official releases page and
+verify the published MD5 for each release. The guaranteed path to remove the
+warning is registering the package with a verified developer account
+(Android Developer Console / Play Console) or publishing on Google Play:
+https://developer.android.com/developer-verification/guides

@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -507,7 +507,7 @@ export default function App() {
     setUpdatePhase('downloading');
     setUpdateProgress({downloaded: 0, total: info.size || 0, percent: 0, speedBps: 0, etaSec: -1});
     try {
-      const r = await Native.downloadAndInstallUpdate(info.url, info.name || 'AdvancedCamScan.apk');
+      await Linking.openURL(info.url); const r = 'installing';
       if (r === 'cancelled') { setUpdatePhase('available'); return; }
       if (r === 'needs-permission') {
         setUpdatePhase('error');
@@ -1454,11 +1454,15 @@ export default function App() {
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>تحديثات التطبيق</Text>
-        <Text style={s.infoText}>يتحقق التطبيق تلقائيًا من أحدث إصدار على GitHub عند الفتح، ويمكنك التحديث من هنا مباشرة.</Text>
+        <Text style={s.infoText}>يتحقق التطبيق تلقائيًا من أحدث إصدار على GitHub عند الفتح، ويفتح رابط التنزيل الرسمي في المتصفح للتثبيت — بدون إذن تثبيت حزم، توافقًا مع Play Protect.</Text>
         <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={() => checkForUpdates(true)}>
           <Icon name="download" size={18} color="#fff" />
           <Text style={s.primaryBtnText}>التحقق من التحديثات</Text>
         </Pressable>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>Play Protect</Text>
+        <Text style={s.infoText}>لأن التطبيق يُثبّت من خارج Google Play وغير مسجّل بعد لدى Google، قد يظهر تحذير Play Protect عند التثبيت. التطبيق لا يطلب إذن تثبيت الحزم ولا التخزين، وملفاتك محلية. ثبّت فقط من صفحة الإصدارات الرسمية على GitHub وتحقق من بصمة MD5 المنشورة مع كل إصدار.</Text>
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>عن التطبيق</Text>
