@@ -15,6 +15,8 @@ The app checks for updates automatically on launch, and you can also check manua
 
 ## ✨ Features
 
+- **Batch Scan** — capture page after page continuously: the scanner reopens by itself after every page, with thumbnails, pause/resume and finish-and-save anytime.
+- **Auto straightening** — every scanned/imported page is checked for sideways or upside-down text (Arabic + English) and rotated upright automatically.
 - **Smart auto scan** — ML Kit Document Scanner (full mode): automatic edge detection, perspective correction, gallery import, up to 100 pages per scan. Manual corner refinement with a magnifier, safety margin, and real edge detection + perspective crop for gallery imports.
 - **Original quality preserved** — scans/imports are saved untouched at full resolution by default (no recompression); optional gentle enhancement (partial shadow removal blended with the original) can be enabled in Settings. EXIF orientation correction.
 - **Scan modes** — documents, guided ID card (front then back with preview and retake, arranged elegantly on one A4 page), passport page (125×88 mm), book (split facing pages, right page first for Arabic books), QR & barcode scanning, PDF import into editable documents.
@@ -77,6 +79,8 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 
 ## ✨ المميزات
 
+- **Batch Scan متتابع**: صفحة ورا صفحة باستمرار، الماسح بيفتح لوحده بعد كل صفحة مع مصغرات وإيقاف مؤقت وإنهاء وحفظ في أي وقت.
+- **تعديل اتجاه تلقائي**: كل صفحة ممسوحة أو مستوردة بتتفحص لو النص جانبي أو مقلوب (عربي وإنجليزي) وبتتعدل لوحدها.
 - **مسح ذكي تلقائي** بـ ML Kit: تحديد حواف وتصحيح منظور واستيراد من المعرض لحد 100 صفحة، مع تعديل زوايا يدوي بمكبر وهامش أمان وكشف حواف فعلي لصور المعرض.
 - **حفظ الجودة الأصلية**: المسح والاستيراد بيتحفظوا كما هما بدقة كاملة افتراضيًا بدون إعادة ضغط، والتحسين الخفيف اختياري من الإعدادات.
 - **أوضاع مسح**: مستندات، بطاقة هوية موجّهة (وجه ثم ظهر مع معاينة وإعادة تصوير، وترتيب أنيق في صفحة A4)، جواز سفر (125×88 مم)، كتاب (تقسيم الصفحتين)، QR وباركود، استيراد PDF.
