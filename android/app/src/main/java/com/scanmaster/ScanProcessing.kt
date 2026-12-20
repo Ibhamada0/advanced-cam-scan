@@ -220,74 +220,16 @@ object ScanProcessing {
     fun detectCorners(path: String): Pair<FloatArray, Boolean> =
         detectCornersBitmap(loadBitmap(path, 900))
 
+    /**
+     * Smart quad detection (multi-strategy candidates + confidence scoring,
+     * see DocumentDetector). Consumes/recycles [full]. On low confidence it
+     * returns a full-frame quad with detected=false so callers keep the whole
+     * page instead of applying a wrong crop.
+     */
     fun detectCornersBitmap(full: Bitmap): Pair<FloatArray, Boolean> {
-        val w = full.width; val h = full.height
-        val px = IntArray(w * h); full.getPixels(px, 0, w, 0, 0, w, h)
-        val gray = FloatArray(w * h)
-        for (i in px.indices) {
-            val c = px[i]
-            gray[i] = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
-        }
-        val blur = FloatArray(w * h)
-        for (y in 1 until h - 1) for (x in 1 until w - 1) {
-            val i = y * w + x
-            blur[i] = (gray[i - w - 1] + gray[i - w] + gray[i - w + 1] +
-                gray[i - 1] + gray[i] + gray[i + 1] +
-                gray[i + w - 1] + gray[i + w] + gray[i + w + 1]) / 9f
-        }
-        val mag = FloatArray(w * h)
-        var magSum = 0.0; var magCount = 0
-        for (y in 2 until h - 2) for (x in 2 until w - 2) {
-            val i = y * w + x
-            val gx = -blur[i - w - 1] - 2 * blur[i - 1] - blur[i + w - 1] +
-                blur[i - w + 1] + 2 * blur[i + 1] + blur[i + w + 1]
-            val gy = -blur[i - w - 1] - 2 * blur[i - w] - blur[i - w + 1] +
-                blur[i + w - 1] + 2 * blur[i + w] + blur[i + w + 1]
-            val m = kotlin.math.abs(gx) + kotlin.math.abs(gy)
-            mag[i] = m; magSum += m; magCount++
-        }
-        val thresh = max(60f, (magSum / max(1, magCount)).toFloat() * 2.2f)
-        val pts = mutableListOf<FloatArray>()
-        for (y in 2 until h - 2 step 2) for (x in 2 until w - 2 step 2) {
-            if (mag[y * w + x] < thresh) continue
-            pts.add(floatArrayOf(x.toFloat() / w, y.toFloat() / h))
-        }
+        val result = DocumentDetector.detect(full)
         full.recycle()
-        if (pts.size < 40) {
-            return floatArrayOf(0.04f,0.04f, 0.96f,0.04f, 0.96f,0.96f, 0.04f,0.96f) to false
-        }
-        val sorted = pts.sortedWith(compareBy({ it[0] }, { it[1] }))
-        fun cross(o: FloatArray, a: FloatArray, b: FloatArray) =
-            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-        val lower = mutableListOf<FloatArray>(); val upper = mutableListOf<FloatArray>()
-        for (p in sorted) {
-            while (lower.size >= 2 && cross(lower[lower.size - 2], lower.last(), p) <= 0) lower.removeAt(lower.size - 1)
-            lower.add(p)
-        }
-        for (p in sorted.reversed()) {
-            while (upper.size >= 2 && cross(upper[upper.size - 2], upper.last(), p) <= 0) upper.removeAt(upper.size - 1)
-            upper.add(p)
-        }
-        val hull = lower.dropLast(1) + upper.dropLast(1)
-        var tl = hull[0]; var tr = hull[0]; var br = hull[0]; var bl = hull[0]
-        for (p in hull) {
-            if (p[0] + p[1] < tl[0] + tl[1]) tl = p
-            if (p[0] - p[1] > tr[0] - tr[1]) tr = p
-            if (p[0] + p[1] > br[0] + br[1]) br = p
-            if (p[0] - p[1] < bl[0] - bl[1]) bl = p
-        }
-        val cx = (tl[0] + tr[0] + br[0] + bl[0]) / 4f
-        val cy = (tl[1] + tr[1] + br[1] + bl[1]) / 4f
-        fun expand(p: FloatArray) = floatArrayOf(
-            (cx + (p[0] - cx) * 1.025f).coerceIn(0f, 1f),
-            (cy + (p[1] - cy) * 1.025f).coerceIn(0f, 1f))
-        val quad = listOf(expand(tl), expand(tr), expand(br), expand(bl))
-        val flat = FloatArray(8)
-        quad.forEachIndexed { i, p -> flat[i * 2] = p[0]; flat[i * 2 + 1] = p[1] }
-        val area = kotlin.math.abs(
-            (flat[0] * flat[3] - flat[2] * flat[1]) + (flat[2] * flat[5] - flat[4] * flat[3]) +
-            (flat[4] * flat[7] - flat[6] * flat[5]) + (flat[6] * flat[1] - flat[0] * flat[7])) / 2f
-        return flat to (area in 0.18f..0.99f)
+        return result.quad to result.detected
     }
 
     fun perspectiveCrop(context: Context, path: String, flat: FloatArray): String {

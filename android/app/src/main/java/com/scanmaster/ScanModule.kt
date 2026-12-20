@@ -398,82 +398,6 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         return file
     }
 
-    private fun detectCornersInternal(path: String): Pair<FloatArray, Boolean> {
-        val full = loadBitmap(path, 900)
-        val w = full.width; val h = full.height
-        val px = IntArray(w * h); full.getPixels(px, 0, w, 0, 0, w, h)
-        val gray = FloatArray(w * h)
-        for (i in px.indices) {
-            val c = px[i]
-            gray[i] = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
-        }
-        // 3x3 box blur to suppress text/noise edges, keep page outline.
-        val blur = FloatArray(w * h)
-        for (y in 1 until h - 1) for (x in 1 until w - 1) {
-            val i = y * w + x
-            blur[i] = (gray[i - w - 1] + gray[i - w] + gray[i - w + 1] +
-                gray[i - 1] + gray[i] + gray[i + 1] +
-                gray[i + w - 1] + gray[i + w] + gray[i + w + 1]) / 9f
-        }
-        // Sobel magnitude, adaptive threshold from mean magnitude.
-        val mag = FloatArray(w * h)
-        var magSum = 0.0; var magCount = 0
-        for (y in 2 until h - 2) for (x in 2 until w - 2) {
-            val i = y * w + x
-            val gx = -blur[i - w - 1] - 2 * blur[i - 1] - blur[i + w - 1] +
-                blur[i - w + 1] + 2 * blur[i + 1] + blur[i + w + 1]
-            val gy = -blur[i - w - 1] - 2 * blur[i - w] - blur[i - w + 1] +
-                blur[i + w - 1] + 2 * blur[i + w] + blur[i + w + 1]
-            val m = kotlin.math.abs(gx) + kotlin.math.abs(gy)
-            mag[i] = m; magSum += m; magCount++
-        }
-        val thresh = max(60f, (magSum / max(1, magCount)).toFloat() * 2.2f)
-        // Edge points near the frame border are usually the page outline;
-        // interior text edges would shrink the quad, so weight by border distance.
-        val pts = mutableListOf<FloatArray>()
-        for (y in 2 until h - 2 step 2) for (x in 2 until w - 2 step 2) {
-            if (mag[y * w + x] < thresh) continue
-            pts.add(floatArrayOf(x.toFloat() / w, y.toFloat() / h))
-        }
-        full.recycle()
-        if (pts.size < 40) {
-            return floatArrayOf(0.04f,0.04f, 0.96f,0.04f, 0.96f,0.96f, 0.04f,0.96f) to false
-        }
-        // Convex hull (Andrew monotone chain) then quad extremes on the hull.
-        val sorted = pts.sortedWith(compareBy({ it[0] }, { it[1] }))
-        fun cross(o: FloatArray, a: FloatArray, b: FloatArray) =
-            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-        val lower = mutableListOf<FloatArray>(); val upper = mutableListOf<FloatArray>()
-        for (p in sorted) {
-            while (lower.size >= 2 && cross(lower[lower.size - 2], lower.last(), p) <= 0) lower.removeAt(lower.size - 1)
-            lower.add(p)
-        }
-        for (p in sorted.reversed()) {
-            while (upper.size >= 2 && cross(upper[upper.size - 2], upper.last(), p) <= 0) upper.removeAt(upper.size - 1)
-            upper.add(p)
-        }
-        val hull = lower.dropLast(1) + upper.dropLast(1)
-        var tl = hull[0]; var tr = hull[0]; var br = hull[0]; var bl = hull[0]
-        for (p in hull) {
-            if (p[0] + p[1] < tl[0] + tl[1]) tl = p
-            if (p[0] - p[1] > tr[0] - tr[1]) tr = p
-            if (p[0] + p[1] > br[0] + br[1]) br = p
-            if (p[0] - p[1] < bl[0] - bl[1]) bl = p
-        }
-        val cx = (tl[0] + tr[0] + br[0] + bl[0]) / 4f
-        val cy = (tl[1] + tr[1] + br[1] + bl[1]) / 4f
-        fun expand(p: FloatArray) = floatArrayOf(
-            (cx + (p[0] - cx) * 1.025f).coerceIn(0f, 1f),
-            (cy + (p[1] - cy) * 1.025f).coerceIn(0f, 1f))
-        val quad = listOf(expand(tl), expand(tr), expand(br), expand(bl))
-        val flat = FloatArray(8)
-        quad.forEachIndexed { i, p -> flat[i * 2] = p[0]; flat[i * 2 + 1] = p[1] }
-        val area = kotlin.math.abs(
-            (flat[0] * flat[3] - flat[2] * flat[1]) + (flat[2] * flat[5] - flat[4] * flat[3]) +
-            (flat[4] * flat[7] - flat[6] * flat[5]) + (flat[6] * flat[1] - flat[0] * flat[7])) / 2f
-        return flat to (area in 0.18f..0.99f)
-    }
-
     private fun perspectiveCropInternal(path: String, flat: FloatArray): String {
         val src = loadBitmap(path, 4200)
         val w = src.width.toFloat(); val h = src.height.toFloat()
@@ -1118,57 +1042,22 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     }
 
     /**
-     * Real edge-based corner detection for gallery imports: gradient magnitude
-     * on a downscaled copy, extreme edge points form the document quad,
-     * expanded by a safety margin so content is never clipped.
+     * Smart corner detection for gallery imports (DocumentDetector).
      * Returns normalized [x1,y1,x2,y2,x3,y3,x4,y4] (TL,TR,BR,BL).
      */
     @ReactMethod
     fun detectCorners(path: String, promise: Promise) {
         Thread {
             try {
-                val full = loadBitmap(path, 900)
-                val w = full.width; val h = full.height
-                val px = IntArray(w * h); full.getPixels(px, 0, w, 0, 0, w, h)
-                val gray = FloatArray(w * h)
-                for (i in px.indices) {
-                    val c = px[i]
-                    gray[i] = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
-                }
-                var tl = floatArrayOf(0.04f, 0.04f); var tr = floatArrayOf(0.96f, 0.04f)
-                var br = floatArrayOf(0.96f, 0.96f); var bl = floatArrayOf(0.04f, 0.96f)
-                var bestTl = Float.MAX_VALUE; var bestTr = -Float.MAX_VALUE
-                var bestBr = -Float.MAX_VALUE; var bestBl = Float.MAX_VALUE
-                var edgeCount = 0
-                val thresh = 42f
-                for (y in 2 until h - 2) {
-                    for (x in 2 until w - 2) {
-                        val i = y * w + x
-                        val gx = gray[i + 1] - gray[i - 1]
-                        val gy = gray[i + w] - gray[i - w]
-                        if (kotlin.math.abs(gx) + kotlin.math.abs(gy) < thresh) continue
-                        edgeCount++
-                        val nx = x.toFloat() / w; val ny = y.toFloat() / h
-                        val sum = nx + ny; val diff = nx - ny
-                        if (sum < bestTl) { bestTl = sum; tl = floatArrayOf(nx, ny) }
-                        if (diff > bestTr) { bestTr = diff; tr = floatArrayOf(nx, ny) }
-                        if (sum > bestBr) { bestBr = sum; br = floatArrayOf(nx, ny) }
-                        if (diff < bestBl) { bestBl = diff; bl = floatArrayOf(nx, ny) }
-                    }
-                }
-                // Safety margin: expand quad outward from centroid by 2.5%
-                val cx = (tl[0] + tr[0] + br[0] + bl[0]) / 4f
-                val cy = (tl[1] + tr[1] + br[1] + bl[1]) / 4f
-                fun expand(p: FloatArray): FloatArray = floatArrayOf(
-                    (cx + (p[0] - cx) * 1.025f).coerceIn(0f, 1f),
-                    (cy + (p[1] - cy) * 1.025f).coerceIn(0f, 1f))
+                // Same smart engine as live preview and capture processing:
+                // multi-strategy candidates scored by edge support, contrast
+                // and geometry; low confidence returns the full frame.
+                val (flat, detected) = ScanProcessing.detectCorners(path)
                 val out = Arguments.createArray()
-                for (p in listOf(expand(tl), expand(tr), expand(br), expand(bl))) {
-                    out.pushDouble(p[0].toDouble()); out.pushDouble(p[1].toDouble())
-                }
+                flat.forEach { out.pushDouble(it.toDouble()) }
                 val result = Arguments.createMap()
                 result.putArray("corners", out)
-                result.putBoolean("detected", edgeCount > (w * h) / 200)
+                result.putBoolean("detected", detected)
                 promise.resolve(result)
             } catch (e: Exception) { promise.reject("DETECT_FAILED", e.message, e) }
         }.start()

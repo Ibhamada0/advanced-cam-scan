@@ -498,17 +498,28 @@ class ScannerActivity : AppCompatActivity() {
                 val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
                 bmp.recycle(); bmp = rotated
             }
-            val (quad, detected) = ScanProcessing.detectCornersBitmap(bmp)
+            val (rawQuad, detected) = ScanProcessing.detectCornersBitmap(bmp)
             if (!detected) {
                 detectedQuad = null; stableCount = 0; lastQuad = null; needQuadReset = false
                 runOnUiThread { guideView.invalidate() }
                 return
             }
-            detectedQuad = quad
+            // Smooth the live outline (EMA) so it glides instead of jumping
+            // between frames; a sudden large jump is only trusted after it
+            // repeats, which kills one-frame false detections.
             val prev = lastQuad
-            val movement = if (prev == null) 1f else (0 until 8).maxOf { kotlin.math.abs(quad[it] - prev[it]) }
-            if (needQuadReset && movement > 0.08f) needQuadReset = false
-            stableCount = if (prev != null && movement < 0.02f) stableCount + 1 else 0
+            val rawMovement = if (prev == null) 1f
+                else (0 until 8).maxOf { kotlin.math.abs(rawQuad[it] - prev[it]) }
+            val quad = when {
+                prev == null -> rawQuad
+                rawMovement > 0.16f && stableCount < 2 -> prev
+                else -> FloatArray(8) { prev[it] + (rawQuad[it] - prev[it]) * 0.45f }
+            }
+            detectedQuad = quad
+            val movement = if (prev == null) 1f
+                else (0 until 8).maxOf { kotlin.math.abs(quad[it] - prev[it]) }
+            if (needQuadReset && rawMovement > 0.08f) needQuadReset = false
+            stableCount = if (prev != null && rawMovement < 0.025f) stableCount + 1 else 0
             lastQuad = quad
             runOnUiThread { guideView.invalidate() }
             if (autoCapture && !needQuadReset && stableCount >= 3 &&
