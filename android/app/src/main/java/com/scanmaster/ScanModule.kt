@@ -103,7 +103,8 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun setAiMode(mode: String, promise: Promise) {
-        AiDocumentDetector.setMode(reactApplicationContext, mode)
+        try { AiDocumentDetector.setMode(reactApplicationContext, mode) }
+        catch (t: Throwable) { /* mode stays whatever it was; never crash */ }
         promise.resolve(AiDocumentDetector.mode)
     }
 

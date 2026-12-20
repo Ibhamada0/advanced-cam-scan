@@ -35,8 +35,9 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     SoLoader.init(this, false)
-    // Offline AI document-corner model (bundled, no network at runtime).
-    AiDocumentDetector.init(this)
+    // Offline AI models load lazily on first camera/crop use, never at
+    // launch; this only stores context + saved mode and cannot crash.
+    try { AiDocumentDetector.init(this) } catch (t: Throwable) {}
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       // If you opted-in for the New Architecture, we load the native entry point for this app.
       load()

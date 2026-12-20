@@ -3,7 +3,6 @@ package com.scanmaster
 import android.content.Context
 import android.graphics.Bitmap
 import org.tensorflow.lite.Interpreter
-import org.tensorflow.lite.gpu.GpuDelegate
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,22 +53,33 @@ object AiDocumentDetector {
 
     private var appContext: Context? = null
     private val interpreters = HashMap<Model, Interpreter?>()
-    private val gpuDelegates = HashMap<Model, GpuDelegate>()
     private val failed = HashSet<Model>()
 
+    /**
+     * Lightweight startup hook: stores the context and saved mode only.
+     * Models load lazily on first camera/crop use — never at app launch.
+     * (v4.4.0 warmed a model with the GPU delegate at startup and crashed
+     * on launch; a native delegate failure must never kill the app.)
+     */
     fun init(context: Context) {
-        appContext = context.applicationContext
-        mode = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_MODE, "auto") ?: "auto"
-        // Warm the live model for the current mode in the background.
-        Thread { interpreter(liveModel()) }.start()
+        try {
+            appContext = context.applicationContext
+            mode = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_MODE, "auto") ?: "auto"
+        } catch (t: Throwable) {
+            // AI is optional; the classical engine covers everything.
+        }
     }
 
     fun setMode(context: Context, newMode: String) {
         mode = if (newMode in listOf("auto", "fast", "balanced", "max")) newMode else "auto"
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_MODE, mode).apply()
-        Thread { interpreter(liveModel()) }.start()
+        try {
+            appContext = context.applicationContext
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(KEY_MODE, mode).apply()
+        } catch (t: Throwable) {
+        }
+        // No warm-up: the newly selected model loads lazily on next use.
     }
 
     private fun liveModel(): Model = when (mode) {
@@ -88,27 +98,25 @@ object AiDocumentDetector {
         if (model in failed) return null
         interpreters[model]?.let { return it }
         val ctx = appContext ?: return null
-        // Delegate chain: GPU → NNAPI → CPU. Creation can succeed while
-        // an op still fails at run time; detect() retries on CPU then.
-        for (kind in listOf("gpu", "nnapi", "cpu")) {
+        // Delegate chain: NNAPI → CPU (GPU delegate removed in v4.4.1:
+        // its native load crashed the app on launch). Creation can
+        // succeed while an op still fails at run time; detect()
+        // retries on CPU then. Throwable, not Exception: native load
+        // failures surface as UnsatisfiedLinkError (an Error).
+        for (kind in listOf("nnapi", "cpu")) {
             try {
                 val fd = ctx.assets.openFd(model.asset)
                 val buffer = FileInputStream(fd.fileDescriptor).channel.map(
                     FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength
                 )
                 val options = Interpreter.Options().apply { setNumThreads(3) }
-                if (kind == "gpu") {
-                    val gpu = GpuDelegate()
-                    gpuDelegates[model] = gpu
-                    options.addDelegate(gpu)
-                } else if (kind == "nnapi") {
+                if (kind == "nnapi") {
                     options.setUseNNAPI(true)
                 }
                 val interp = Interpreter(buffer, options)
                 interpreters[model] = interp
                 return interp
-            } catch (e: Exception) {
-                gpuDelegates.remove(model)?.close()
+            } catch (t: Throwable) {
             }
         }
         failed.add(model)
@@ -117,8 +125,7 @@ object AiDocumentDetector {
 
     @Synchronized
     private fun dropInterpreter(model: Model) {
-        try { interpreters.remove(model)?.close() } catch (e: Exception) {}
-        try { gpuDelegates.remove(model)?.close() } catch (e: Exception) {}
+        try { interpreters.remove(model)?.close() } catch (t: Throwable) {}
     }
 
     /** Live-outline detection with the mode's live model. */
@@ -141,7 +148,7 @@ object AiDocumentDetector {
         var interp = interpreter(model) ?: return null
         return try {
             runModel(interp, bitmap)
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             // Delegate op failure at run time: rebuild on plain CPU once.
             dropInterpreter(model)
             try {
@@ -153,7 +160,7 @@ object AiDocumentDetector {
                 interp = Interpreter(buffer, Interpreter.Options().apply { setNumThreads(3) })
                 interpreters[model] = interp
                 runModel(interp, bitmap)
-            } catch (e2: Exception) {
+            } catch (t2: Throwable) {
                 failed.add(model)
                 null
             }

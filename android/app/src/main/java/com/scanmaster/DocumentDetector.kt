@@ -48,7 +48,8 @@ object DocumentDetector {
 
     /** Final capture/import detection (strongest-model cascade). */
     fun detect(bitmap: Bitmap): Result {
-        AiDocumentDetector.detectFinal(bitmap)?.let { return it }
+        try { AiDocumentDetector.detectFinal(bitmap)?.let { return it } }
+        catch (t: Throwable) { /* AI failure must never crash; classical below */ }
         return detectClassical(bitmap, 640, null)
     }
 
@@ -61,7 +62,8 @@ object DocumentDetector {
      */
     /** Live-outline detection (mode's live model, see AiDocumentDetector). */
     fun detect(bitmap: Bitmap, maxDim: Int, priorQuad: FloatArray?): Result {
-        AiDocumentDetector.detectLive(bitmap)?.let { return it }
+        try { AiDocumentDetector.detectLive(bitmap)?.let { return it } }
+        catch (t: Throwable) { /* AI failure must never crash; classical below */ }
         return detectClassical(bitmap, maxDim, priorQuad)
     }
 
