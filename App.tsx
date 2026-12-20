@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.2';
+const APP_VERSION = '4.3';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -1927,6 +1927,9 @@ export default function App() {
         <Text style={s.infoText}>
           كاميرا المسح داخل التطبيق بـ CameraX مع قص تلقائي، ومسح QR بـ ML Kit وZXing (Apache-2.0)، واستخراج النص يدعم العربية
           (Tesseract) والإنجليزية (ML Kit) على الجهاز، وأفضل دقة للنص العربي المطبوع الواضح.
+          تحديد زوايا المستند بنموذج ذكاء اصطناعي صغير يعمل أوفلاين بالكامل داخل التطبيق:
+          DocAligner LCNet100 من DocsaidLab (Apache-2.0، حوالي 2.4MB) بمحرك TensorFlow Lite،
+          مع محرك كشف كلاسيكي احتياطي عند ضعف ثقة النموذج. لا صور تُرفع لأي خادم.
         </Text>
       </View>
     </ScrollView>

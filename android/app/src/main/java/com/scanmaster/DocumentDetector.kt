@@ -56,6 +56,12 @@ object DocumentDetector {
      * keyboards instead of hopping to a neighbouring rectangle.
      */
     fun detect(bitmap: Bitmap, maxDim: Int, priorQuad: FloatArray?): Result {
+        // Offline AI model first (DocAligner LCNet100, bundled TFLite):
+        // semantic corner heatmaps stay glued to the page over patterned
+        // cloth, keyboards and shadows where classical edges get confused.
+        // Any doubt (low peaks, implausible geometry, model unavailable)
+        // falls through to the classical multi-strategy engine below.
+        AiDocumentDetector.detect(bitmap)?.let { return it }
         val scale = maxDim.toFloat() / max(bitmap.width, bitmap.height)
         val bmp = if (scale < 1f) Bitmap.createScaledBitmap(
             bitmap,
