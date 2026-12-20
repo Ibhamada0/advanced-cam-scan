@@ -37,7 +37,7 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.8';
+const APP_VERSION = '2.9';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -440,6 +440,10 @@ export default function App() {
   const [docxImages, setDocxImages] = useState(true);
   const [barcodeResult, setBarcodeResult] = useState<any | null>(null);
   const [scanSheet, setScanSheet] = useState(false);
+  const [batchFlow, setBatchFlow] = useState<{paths: string[]; paused: boolean} | null>(null);
+  const batchStopRef = useRef(false);
+  const batchPausedRef = useRef(false);
+  const batchPathsRef = useRef<string[]>([]);
   const [scanModeSel, setScanModeSel] = useState('document');
   const [idFlow, setIdFlow] = useState<{step: number; front: string | null; back: string | null} | null>(null);
   const [adjust, setAdjust] = useState({brightness: 0, contrast: 0, saturation: 0, sharpness: 25, temperature: 0});
@@ -713,6 +717,50 @@ export default function App() {
         [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
     }
   }, [appendPaths, createDocFromPaths, doImport, processModePaths]);
+
+  // Batch scan (CamScanner-style): capture page after page continuously.
+  // The scanner reopens by itself after every page — no "add page" tap needed.
+  // Cancelling inside the scanner, or tapping finish, saves everything captured.
+  const startBatchScan = useCallback(async (appendTo?: Doc) => {
+    setScanSheet(false);
+    batchStopRef.current = false;
+    batchPausedRef.current = false;
+    batchPathsRef.current = [];
+    setBatchFlow({paths: [], paused: false});
+    try {
+      while (!batchStopRef.current) {
+        const raw: string[] = Native.scanDocumentWithOptions
+          ? await Native.scanDocumentWithOptions('batch', 1)
+          : await Native.scanDocument();
+        if (!raw?.length) break; // user cancelled inside the scanner -> finish
+        batchPathsRef.current = [...batchPathsRef.current, ...raw];
+        setBatchFlow({paths: [...batchPathsRef.current], paused: batchPausedRef.current});
+        if (batchStopRef.current) break;
+        // Brief review window with thumbnails before the scanner reopens itself.
+        const waitUntil = Date.now() + 2500;
+        while (Date.now() < waitUntil && !batchStopRef.current && !batchPausedRef.current) {
+          await new Promise(r => setTimeout(r, 200));
+        }
+        while (batchPausedRef.current && !batchStopRef.current) {
+          await new Promise(r => setTimeout(r, 300));
+        }
+      }
+    } catch (e: any) {
+      if (!batchPathsRef.current.length) {
+        setBatchFlow(null);
+        Alert.alert('الماسح الذكي غير متاح',
+          'تعذر تشغيل ماسح ML Kit (يحتاج خدمات Google Play محدثة). يمكنك الاستيراد من المعرض.',
+          [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
+        return;
+      }
+    }
+    const paths = batchPathsRef.current;
+    setBatchFlow(null);
+    batchPathsRef.current = [];
+    if (!paths.length) return;
+    if (appendTo) { await appendPaths(appendTo, paths, false); }
+    else { await createDocFromPaths(paths, false); }
+  }, [appendPaths, createDocFromPaths, doImport]);
 
   const scanOneSide = useCallback(async (): Promise<string | null> => {
     try {
@@ -1297,6 +1345,7 @@ export default function App() {
       </View>
       {[
         ['scan', 'مسح مستند ذكي', 'كشف حواف وقص منظور وتحسين تلقائي', () => doScanMode('document')],
+        ['layers', 'Batch Scan متتابع', 'صفحة ورا صفحة تلقائيًا بدون ضغط إضافة', () => startBatchScan()],
         ['id', 'بطاقة هوية', 'إرشاد وجه ثم ظهر، ومعاينة قبل الحفظ', () => startIdFlow()],
         ['passport', 'جواز سفر', 'قص بمقاس صفحة جواز 125×88 مم', () => doScanMode('passport')],
         ['book', 'مسح كتاب', 'تقسيم الصفحتين المتقابلتين تلقائيًا', () => doScanMode('book')],
@@ -1599,7 +1648,7 @@ export default function App() {
             <Text style={s.sheetTitle}>نوع المسح</Text>
             <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 9}}>
               {[
-                ['document', 'scan', 'مستند'], ['id', 'id', 'بطاقة هوية'],
+                ['document', 'scan', 'مستند'], ['batch', 'layers', 'Batch متتابع'], ['id', 'id', 'بطاقة هوية'],
                 ['passport', 'passport', 'جواز سفر'], ['book', 'book', 'كتاب'],
                 ['qr', 'barcode', 'QR وباركود'],
               ].map(([key, icon, label]: any) => {
@@ -1619,7 +1668,8 @@ export default function App() {
             </View>
             <View style={[s.infoCard, {marginTop: 16, marginBottom: 0}]}>
               <Text style={s.infoText}>
-                {scanModeSel === 'id' ? 'سنرشدك خطوة بخطوة: صوّر وجه البطاقة أولًا ثم ظهرها، مع قص تلقائي بمقاس بطاقة ومعاينة قبل الحفظ وإعادة تصوير أي وجه.'
+                {scanModeSel === 'batch' ? 'امسح صفحة ورا صفحة باستمرار: بعد كل صفحة هيفتح الماسح لوحده للصفحة اللي بعدها من غير ما تضغط إضافة، وتقدر توقف مؤقتًا أو تنهي وتحفظ في أي وقت.'
+                  : scanModeSel === 'id' ? 'سنرشدك خطوة بخطوة: صوّر وجه البطاقة أولًا ثم ظهرها، مع قص تلقائي بمقاس بطاقة ومعاينة قبل الحفظ وإعادة تصوير أي وجه.'
                   : scanModeSel === 'passport' ? 'افتح جواز السفر على صفحة البيانات وضعها مستوية بدون انعكاس ضوء، وسيُقص تلقائيًا بمقاس صفحة جواز 125×88 مم.'
                   : scanModeSel === 'book' ? 'افتح الكتاب على صفحتين متقابلتين وسيتم تقسيمهما تلقائيًا، الصفحة اليمنى أولًا.'
                   : scanModeSel === 'qr' ? 'وجّه الكاميرا نحو رمز QR أو الباركود وستتم قراءته فورًا.'
@@ -1628,7 +1678,8 @@ export default function App() {
             </View>
             <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={() => {
               setScanSheet(false);
-              if (scanModeSel === 'id') startIdFlow();
+              if (scanModeSel === 'batch') startBatchScan();
+              else if (scanModeSel === 'id') startIdFlow();
               else if (scanModeSel === 'qr') doBarcode();
               else doScanMode(scanModeSel);
             }}>
@@ -1637,6 +1688,59 @@ export default function App() {
             </Pressable>
           </Pressable>
         </Pressable>
+      </Modal>
+
+      <Modal visible={!!batchFlow} transparent animationType="slide" onRequestClose={() => { batchStopRef.current = true; }}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>Batch Scan — {batchFlow?.paths.length || 0} صفحة</Text>
+            <Text style={s.infoText}>
+              {batchFlow?.paused
+                ? 'متوقف مؤقتًا. راجع الصفحات أو احذف أي صفحة، ثم أكمل المسح أو أنهِ واحفظ.'
+                : batchFlow?.paths.length
+                  ? 'تم التقاط الصفحة. هيفتح الماسح لوحده للصفحة اللي بعدها…'
+                  : 'وجّه الكاميرا نحو أول صفحة وسيبدأ المسح المتتابع.'}
+            </Text>
+            {batchFlow?.paths.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginTop: 14}}
+                contentContainerStyle={{gap: 10, paddingBottom: 4}}>
+                {batchFlow.paths.map((pth, i) => (
+                  <View key={pth + i} style={{alignItems: 'center'}}>
+                    <Image source={{uri: 'file://' + pth}}
+                      style={{width: 74, height: 98, borderRadius: 12, backgroundColor: t.chip}} resizeMode="cover" />
+                    <Text style={{color: t.sub, fontSize: 11, fontWeight: '800', marginTop: 4}}>{i + 1}</Text>
+                    <Pressable onPress={() => {
+                      batchPathsRef.current = batchPathsRef.current.filter((_, j) => j !== i);
+                      setBatchFlow(f => f ? {...f, paths: [...batchPathsRef.current]} : f);
+                    }} style={{marginTop: 2, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999, backgroundColor: t.soft}}>
+                      <Text style={{color: '#c62828', fontSize: 11, fontWeight: '900'}}>حذف</Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : null}
+            <View style={{flexDirection: 'row', gap: 10, marginTop: 16}}>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => {
+                const next = !batchPausedRef.current;
+                batchPausedRef.current = next;
+                setBatchFlow(f => f ? {...f, paused: next} : f);
+              }}>
+                <Text style={{color: t.primaryDark, fontWeight: '900'}}>
+                  {batchFlow?.paused ? 'أكمل المسح' : 'إيقاف مؤقت'}
+                </Text>
+              </Pressable>
+              <Pressable style={[s.primaryBtn, {flex: 1.4, justifyContent: 'center', marginTop: 0}]}
+                onPress={() => { batchStopRef.current = true; batchPausedRef.current = false; }}>
+                <Icon name="check" size={19} color="#fff" />
+                <Text style={s.primaryBtnText}>إنهاء وحفظ ({batchFlow?.paths.length || 0})</Text>
+              </Pressable>
+            </View>
+            <Text style={{color: t.sub, fontSize: 12, textAlign: 'center', marginTop: 10}}>
+              أو اضغط رجوع داخل الماسح لإنهاء المسح وحفظ كل الصفحات
+            </Text>
+          </View>
+        </View>
       </Modal>
 
       <Modal visible={!!idFlow} transparent animationType="slide" onRequestClose={() => setIdFlow(null)}>
