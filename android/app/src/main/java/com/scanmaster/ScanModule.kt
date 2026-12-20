@@ -740,6 +740,8 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                     "gray" -> matrixFilter(src, contrastMatrix(1.08f, 4f, 0f))
                     "bw" -> enhanceModeBitmap(src, "bw", 0.9f)
                     "magic" -> enhanceModeBitmap(src, "natural", 0.8f)
+                    "noshadow" -> enhanceModeBitmap(src, "shadow", 0.95f)
+                    "deblur" -> enhanceModeBitmap(src, "deblur", 0.9f)
                     "document" -> enhanceModeBitmap(src, "document", 0.85f)
                     "photo" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.06f, 3f, 1.1f)), 0.25f)
                     "vivid" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.12f, 2f, 1.32f)), 0.3f)
@@ -1051,6 +1053,19 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 val gray = matrixFilter(src, contrastMatrix(1.06f, 3f, 0f))
                 blendBitmap(gray, adaptiveThreshold(src), 0.55f + 0.45f * s)
             }
+            // بدون ظل قوي: تقسيم على خلفية إضاءة مقدّرة بمقياس واسع،
+            // ممزوج بقوة عالية مع حماية النص الداكن من الاحتراق
+            "shadow" -> {
+                var out = blendBitmap(src, magicColor(src), 0.88f * s)
+                out = matrixFilter(out, contrastMatrix(1f + 0.09f * s, 5f * s, 1f - 0.12f * s))
+                sharpenBitmap(out, 0.28f * s)
+            }
+            // إزالة ضبابية: تنعيم خفيف للضوضاء ثم حدة أقوى على الحواف
+            "deblur" -> {
+                var out = denoiseLight(src, 0.16f * s)
+                out = matrixFilter(out, contrastMatrix(1f + 0.08f * s, 3f * s, 1f))
+                sharpenBitmap(out, 0.55f * s)
+            }
             "gray" -> matrixFilter(src, contrastMatrix(1f + 0.06f * s, 3f * s, 0f))
             // صورة: ألوان طبيعية وحدة خفيفة
             "photo", "vivid" -> {
@@ -1060,6 +1075,25 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             }
             else -> autoEnhanceBitmap(src, s)
         }
+    }
+
+    /**
+     * Offline AI dewarp (UVDoc): flatten a curved book/document page.
+     * Rejects when the model is unavailable so JS keeps the original.
+     */
+    @ReactMethod
+    fun dewarpPage(path: String, promise: Promise) {
+        Thread {
+            try {
+                val src = loadBitmap(path, 3200)
+                val out = AiDewarp.dewarp(reactContext, src)
+                if (out == null) {
+                    promise.reject("DEWARP_UNAVAILABLE", "نموذج فك الانحناء غير متاح على هذا الجهاز")
+                } else {
+                    promise.resolve(saveBitmap(out, "dewarp"))
+                }
+            } catch (t: Throwable) { promise.reject("DEWARP_FAILED", t.message, t) }
+        }.start()
     }
 
     @ReactMethod

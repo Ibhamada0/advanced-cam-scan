@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.6';
+const APP_VERSION = '4.7';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -685,6 +685,11 @@ export default function App() {
     return out;
   }, []);
 
+  // فك انحناء ذكي أوفلاين (UVDoc): عند أي فشل تبقى الصفحة الأصلية كما هي
+  const dewarpPath = useCallback(async (path: string): Promise<string> => {
+    try { return await Native.dewarpPage(path); } catch (e) { return path; }
+  }, []);
+
   // كل مسح/استيراد جديد يمر أولًا بشاشة مراجعة (عنوان، فلاتر، إدارة صفحات) قبل الحفظ
   const beginReviewPages = useCallback((pages: CamPage[], imported: boolean,
       opts?: {title?: string; appendId?: string | null; after?: ReviewAfter}) => {
@@ -772,13 +777,14 @@ export default function App() {
       const out: string[] = [];
       for (const path of paths) {
         const parts: string[] = await Native.splitImage(path, 'vertical');
-        // Arabic book spread: right page first.
-        out.push(parts[1], parts[0]);
+        // Arabic book spread: right page first. Each page is flattened
+        // with the offline UVDoc dewarp model (original kept on failure).
+        out.push(await dewarpPath(parts[1]), await dewarpPath(parts[0]));
       }
       return out;
     }
     return paths;
-  }, []);
+  }, [dewarpPath]);
 
   const doScanMode = useCallback(async (mode: string, appendTo?: Doc) => {
     try {
@@ -923,9 +929,11 @@ export default function App() {
         const split: CamPage[] = [];
         for (const pg of pages) {
           const parts: string[] = await Native.splitImage(pg.path, 'vertical');
-          // كتاب عربي: الصفحة اليمنى أولًا
-          split.push({path: parts[1], originalPath: parts[1], corners: []},
-                     {path: parts[0], originalPath: parts[0], corners: []});
+          // كتاب عربي: الصفحة اليمنى أولًا، مع فك انحناء كل صفحة بنموذج UVDoc
+          const right = await dewarpPath(parts[1]);
+          const left = await dewarpPath(parts[0]);
+          split.push({path: right, originalPath: right, corners: []},
+                     {path: left, originalPath: left, corners: []});
         }
         outPages = split;
       } else if (finalMode === 'id' && pages.length > 1) {
@@ -982,7 +990,7 @@ export default function App() {
     } catch (e: any) {
       Alert.alert('تعذر فتح الكاميرا', String(e?.message || e));
     }
-  }, [beginReviewPages, doImport]);
+  }, [beginReviewPages, doImport, dewarpPath]);
 
 
   const duplicateDoc = useCallback(async (doc: Doc) => {
@@ -1148,7 +1156,7 @@ export default function App() {
     if (key === 'original') return {...pg, path: base, filter: 'original'};
     let out: string;
     if (key === 'lighten') out = await Native.adjustImage(base, 30, 4, 0, 10, 0);
-    else if (key === 'noshadow') out = await Native.autoEnhance(base, 1);
+    else if (key === 'noshadow') out = await Native.applyFilter(base, 'noshadow');
     else out = await Native.applyFilter(base, key);
     return {...pg, path: out, filter: key};
   };
@@ -1817,7 +1825,7 @@ export default function App() {
       <SettingRow icon="moon" title="الوضع الليلي" sub="مفتاح سريع — لا يتأثر بتغيير لون الثيم" value={darkMode} onToggle={toggleDark} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>نماذج الذكاء الاصطناعي</Text>
-        <Text style={s.infoText}>ثلاثة نماذج DocAligner تعمل أوفلاين بالكامل داخل التطبيق، كل نموذج لمهمته: LCNet100 السريع (2.4MB) للتحديد الحي، FastViT-T8 المتوازن (3.6MB)، وFastViT-SA24 الأقوى (25MB) للقص النهائي بعد الالتقاط والاستيراد، مع محرك كلاسيكي احتياطي عند ضعف الثقة.</Text>
+        <Text style={s.infoText}>ثلاثة نماذج DocAligner تعمل أوفلاين بالكامل داخل التطبيق، كل نموذج لمهمته: LCNet100 السريع (2.4MB) للتحديد الحي، FastViT-T8 المتوازن (3.6MB)، وFastViT-SA24 الأقوى (25MB) للقص النهائي بعد الالتقاط والاستيراد، مع محرك كلاسيكي احتياطي عند ضعف الثقة. وفك انحناء صفحات الكتاب والمستندات بنموذج UVDoc أوفلاين (حوالي 7.6MB) من مود الكتاب أو زر «فك انحناء» في المراجعة والتحرير.</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
           {([['auto', 'تلقائي ذكي'], ['fast', 'سريع'], ['balanced', 'متوازن'], ['max', 'أقصى دقة']] as const).map(([key, label]) => (
             <Chip key={key} label={label} active={aiMode === key} onPress={() => {
@@ -1957,7 +1965,7 @@ export default function App() {
           تحديد زوايا المستند بثلاثة نماذج ذكاء اصطناعي DocAligner من DocsaidLab (Apache-2.0)
           تعمل أوفلاين بالكامل بمحرك TensorFlow Lite: LCNet100 (حوالي 2.4MB) للتحديد الحي السريع،
           FastViT-T8 (حوالي 3.6MB) للتوازن، وFastViT-SA24 الأقوى (حوالي 25MB) للقص النهائي،
-          مع اختيار الوضع من الإعدادات ومحرك كشف كلاسيكي احتياطي عند ضعف الثقة. لا صور تُرفع لأي خادم.
+          مع اختيار الوضع من الإعدادات ومحرك كشف كلاسيكي احتياطي عند ضعف الثقة. فك انحناء الصفحات المنحنية بنموذج UVDoc من PaddlePaddle (Apache-2.0، حوالي 7.6MB TFLite) أوفلاين بالكامل. لا صور تُرفع لأي خادم.
         </Text>
       </View>
     </ScrollView>
@@ -2225,7 +2233,7 @@ export default function App() {
     const path = doc.pages[pageIdx];
     if (!path) return null;
     const applyFilter = async (f: Filter) => {
-      const modeMap: Record<string, string> = {magic: 'natural', enhance: 'natural', document: 'document', bw: 'bw', gray: 'gray', photo: 'photo', vivid: 'photo', original: 'original'};
+      const modeMap: Record<string, string> = {magic: 'shadow', enhance: 'natural', document: 'document', bw: 'bw', gray: 'gray', photo: 'photo', vivid: 'photo', original: 'original'};
       if (modeMap[f]) {
         setEnhanceMode(modeMap[f]); setShowBefore(false); setShowEnhance(true);
         refreshEnhancePreview(modeMap[f], enhanceStrength);
@@ -2300,6 +2308,15 @@ export default function App() {
           <ToolBtn icon="sliders" label="ضبط احترافي" onPress={() => setShowAdjust(true)} />
           <ToolBtn icon="crop" label="قص الزوايا" onPress={() => openCrop()} />
           <ToolBtn icon="wand" label="تحسين بريميوم" onPress={() => { setShowEnhance(true); setShowBefore(false); refreshEnhancePreview(enhanceMode, enhanceStrength); }} />
+          <ToolBtn icon="book" label="فك انحناء" onPress={async () => {
+            setBusy('جارٍ فك انحناء الصفحة…');
+            try {
+              const out: string = await Native.dewarpPage(path);
+              await replacePage(doc, pageIdx, out);
+              showToast('تم فك الانحناء — تقدر تتراجع');
+            } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
+            finally { setBusy(''); }
+          }} />
           <ToolBtn icon="rotateL" label="تراجع" onPress={undoLastEdit} />
           <ToolBtn icon="flip" label="قلب أفقي" onPress={async () => {
             const out: string = await Native.transformImage(path, 0, true, false, 0, 0, 0, 0);
@@ -2342,6 +2359,18 @@ export default function App() {
           } catch (e) {}
         }
         setCamCrop(true);
+      }},
+      {icon: 'wand', label: 'فك انحناء', action: async () => {
+        if (!pg || camBusy) return;
+        setCamBusy(true);
+        try {
+          const out: string = await Native.dewarpPage(pg.path);
+          setCamPages(prev => prev.map((x, i) => i === camSel
+            ? {...x, path: out, basePath: out, originalPath: out, corners: [], filter: 'original'} : x));
+          setReviewFilter('original');
+          showToast('تم فك انحناء الصفحة');
+        } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
+        finally { setCamBusy(false); }
       }},
       {icon: 'text', label: 'استخراج نص', action: ocrReviewPage},
       {icon: 'signature', label: 'توقيع', action: () => { setDrawTarget('review'); setStrokes([]); setDrawMode('signature'); }},
@@ -3448,7 +3477,7 @@ export default function App() {
               </View>
             ) : null}
             <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
-              {[['original','أصلي'],['natural','طبيعي'],['document','مستند'],['bw','أبيض وأسود'],['photo','صورة']].map(([key,label]) => (
+              {[['original','أصلي'],['natural','طبيعي'],['shadow','بدون ظل'],['document','مستند'],['deblur','إزالة ضبابية'],['bw','أبيض وأسود'],['photo','صورة']].map(([key,label]) => (
                 <Chip key={key} label={label} active={enhanceMode === key}
                   onPress={() => { setEnhanceMode(key); setShowBefore(false); refreshEnhancePreview(key, enhanceStrength); }} />
               ))}

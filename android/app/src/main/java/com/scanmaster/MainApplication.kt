@@ -39,6 +39,7 @@ class MainApplication : Application(), ReactApplication {
     // launch; this only stores context + saved mode and cannot crash.
     try { AiDocumentDetector.init(this) } catch (t: Throwable) {}
     try { PpOcrEngine.init(this) } catch (t: Throwable) {}
+    try { AiDewarp.init(this) } catch (t: Throwable) {}
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       // If you opted-in for the New Architecture, we load the native entry point for this app.
       load()
