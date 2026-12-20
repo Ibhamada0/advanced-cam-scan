@@ -182,8 +182,8 @@ object PpOcrEngine {
             .order(ByteOrder.nativeOrder())
         for (c in px) {
             input.putFloat(((c and 0xFF) / 255f - mean[0]) / std[0])          // B
-            input.putFloat((((c shr 8) and 0xFF)) / 255f - mean[1]) / std[1]) // G
-            input.putFloat((((c shr 16) and 0xFF)) / 255f - mean[2]) / std[2]) // R
+            input.putFloat((((c shr 8) and 0xFF) / 255f - mean[1]) / std[1]) // G
+            input.putFloat((((c shr 16) and 0xFF) / 255f - mean[2]) / std[2]) // R
         }
         input.rewind()
         val output = ByteBuffer.allocateDirect(DET_SIZE * DET_SIZE * 4)
@@ -419,8 +419,8 @@ object PpOcrEngine {
                 if (x < tw) {
                     val c = px[y * tw + x]
                     input.putFloat(((c and 0xFF) / 255f - 0.5f) / 0.5f)
-                    input.putFloat((((c shr 8) and 0xFF)) / 255f - 0.5f) / 0.5f)
-                    input.putFloat((((c shr 16) and 0xFF)) / 255f - 0.5f) / 0.5f)
+                    input.putFloat((((c shr 8) and 0xFF) / 255f - 0.5f) / 0.5f)
+                    input.putFloat((((c shr 16) and 0xFF) / 255f - 0.5f) / 0.5f)
                 } else {
                     input.putFloat(0f); input.putFloat(0f); input.putFloat(0f)
                 }
