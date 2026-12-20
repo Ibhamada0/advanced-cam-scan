@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator, Alert, Animated, Dimensions, FlatList, I18nManager, Image,
   DeviceEventEmitter, Linking, Modal, NativeModules, PanResponder, Pressable, ScrollView, StatusBar, StyleSheet,
-  Text as RNText, TextInput as RNTextInput, useColorScheme, View,
+  PermissionsAndroid, Platform, requireNativeComponent, Text as RNText, TextInput as RNTextInput, useColorScheme, View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, {Circle, Defs, LinearGradient, Path, Polyline, Rect, Stop} from 'react-native-svg';
@@ -37,7 +37,16 @@ const TextInput = (props: any) => {
 };
 
 const Native = NativeModules.ScanNative;
-const APP_VERSION = '2.9';
+const ScanCameraView: any = requireNativeComponent('ScanCameraView');
+type CamPage = {path: string; originalPath: string; corners: number[]};
+const CAM_MODES = [
+  ['document', 'scan', 'مستند', 'حط المستند على سطح مستوٍ وخليه كله جوه الإطار'],
+  ['id', 'id', 'بطاقة', 'صوّر وجه البطاقة الأول وبعدين ظهرها'],
+  ['passport', 'passport', 'باسبور', 'افتح صفحة البيانات وخليها مستوية من غير لمعة'],
+  ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
+  ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود واضغط التقاط'],
+] as const;
+const APP_VERSION = '3.0';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -445,6 +454,16 @@ export default function App() {
   const batchPausedRef = useRef(false);
   const batchPathsRef = useRef<string[]>([]);
   const [scanModeSel, setScanModeSel] = useState('document');
+  const [camOpen, setCamOpen] = useState(false);
+  const [camMode, setCamMode] = useState<string>('document');
+  const [camBatch, setCamBatch] = useState(false);
+  const [camPages, setCamPages] = useState<CamPage[]>([]);
+  const [camReview, setCamReview] = useState(false);
+  const [camSel, setCamSel] = useState(0);
+  const [camBusy, setCamBusy] = useState(false);
+  const [torch, setTorch] = useState(false);
+  const camAppendRef = useRef<Doc | null>(null);
+  const [camCrop, setCamCrop] = useState(false);
   const [idFlow, setIdFlow] = useState<{step: number; front: string | null; back: string | null} | null>(null);
   const [adjust, setAdjust] = useState({brightness: 0, contrast: 0, saturation: 0, sharpness: 25, temperature: 0});
   const [showAdjust, setShowAdjust] = useState(false);
@@ -808,6 +827,94 @@ export default function App() {
     }
   }, []);
 
+
+  /* ---------- in-app camera (CamScanner-style) ---------- */
+  const openCamera = useCallback(async (mode: string = 'document', appendTo?: Doc, batch = false) => {
+    setScanSheet(false);
+    if (Platform.OS === 'android') {
+      const granted = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.CAMERA,
+        {title: 'إذن الكاميرا', message: 'Advanced Cam Scan محتاج الكاميرا عشان يمسح المستندات',
+         buttonPositive: 'سماح', buttonNegative: 'إلغاء'});
+      if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+        Alert.alert('إذن الكاميرا مرفوض', 'فعّل إذن الكاميرا من إعدادات الجهاز أو استورد صور من المعرض.',
+          [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
+        return;
+      }
+    }
+    camAppendRef.current = appendTo || null;
+    setCamMode(mode); setCamBatch(batch); setCamPages([]); setCamSel(0);
+    setCamReview(false); setTorch(false); setCamOpen(true);
+  }, [doImport]);
+
+  const finishCamera = useCallback(async (pages: CamPage[]) => {
+    if (!pages.length) { setCamOpen(false); return; }
+    setCamBusy(true);
+    try {
+      let paths = pages.map(p => p.path);
+      if (camMode === 'id' && paths.length > 1) {
+        paths = [await Native.combineImages(paths.slice(0, 2), 'idcard')];
+      } else if (camMode === 'passport' && paths.length) {
+        try { paths = [await Native.padToAspect(paths[0], 125 / 88)]; } catch (e) {}
+      }
+      setCamOpen(false); setCamReview(false); setCamPages([]);
+      if (camAppendRef.current) await appendPaths(camAppendRef.current, paths, false);
+      else await createDocFromPaths(paths, false);
+    } catch (e: any) {
+      Alert.alert('تعذر الحفظ', String(e?.message || e));
+    } finally { setCamBusy(false); }
+  }, [appendPaths, camMode, createDocFromPaths]);
+
+  const capturePage = useCallback(async () => {
+    if (camBusy) return;
+    setCamBusy(true);
+    try {
+      const raw: string = await Native.captureCamera();
+      if (camMode === 'qr') {
+        const result = await Native.decodeBarcodeImage(raw);
+        if (result?.rawValue) { setCamOpen(false); setBarcodeResult(result); }
+        else showToast('مش شايف كود واضح — قرّب وحاول تاني');
+        return;
+      }
+      const processed = await Native.processCaptured(raw, camMode);
+      let newPages: CamPage[] = [{
+        path: processed.path, originalPath: processed.originalPath || raw,
+        corners: Array.isArray(processed.corners) ? processed.corners : [],
+      }];
+      if (camMode === 'book') {
+        const parts: string[] = await Native.splitImage(processed.path, 'vertical');
+        newPages = [parts[1], parts[0]].map(p => ({path: p, originalPath: p, corners: []}));
+      }
+      const all = [...camPages, ...newPages];
+      setCamPages(all); setCamSel(all.length - 1);
+      if (camMode === 'id') {
+        if (all.length >= 2) setCamReview(true);
+        else showToast('تمام، دلوقتي صوّر ظهر البطاقة');
+      } else if (!camBatch) {
+        setCamReview(true);
+      } else {
+        showToast(`اتمسحت صفحة ${all.length} — كمّل اللي بعدها`);
+      }
+    } catch (e: any) {
+      Alert.alert('تعذر الالتقاط', String(e?.message || e));
+    } finally { setCamBusy(false); }
+  }, [camBatch, camBusy, camMode, camPages, showToast]);
+
+  const camEditPage = useCallback(async (idx: number, action: string) => {
+    const page = camPages[idx];
+    if (!page) return;
+    setCamBusy(true);
+    try {
+      let path = page.path;
+      if (action === 'rotate') path = await Native.rotate(page.path, 90);
+      else if (action === 'magic') path = await Native.applyFilter(page.path, 'magic');
+      else if (action === 'bw') path = await Native.applyFilter(page.path, 'bw');
+      else if (action === 'original') path = page.originalPath;
+      setCamPages(prev => prev.map((p, i) => i === idx ? {...p, path} : p));
+    } catch (e: any) { Alert.alert('تعذر التعديل', String(e?.message || e)); }
+    finally { setCamBusy(false); }
+  }, [camPages]);
+
   const duplicateDoc = useCallback(async (doc: Doc) => {
     setBusy('جارٍ نسخ المستند…');
     try {
@@ -1015,11 +1122,11 @@ export default function App() {
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginHorizontal: -18}} contentContainerStyle={{gap: 9, paddingTop: 14, paddingHorizontal: 18}}>
           {[
-            ['scan', 'مستند', () => doScanMode('document')],
-            ['id', 'بطاقة هوية', () => startIdFlow()],
-            ['passport', 'جواز سفر', () => doScanMode('passport')],
-            ['book', 'كتاب', () => doScanMode('book')],
-            ['barcode', 'QR وباركود', () => doBarcode()],
+            ['scan', 'مستند', () => openCamera('document')],
+            ['id', 'بطاقة هوية', () => openCamera('id')],
+            ['passport', 'جواز سفر', () => openCamera('passport')],
+            ['book', 'كتاب', () => openCamera('book')],
+            ['barcode', 'QR وباركود', () => openCamera('qr')],
             ['image', 'استيراد صور', () => doImport()],
             ['file', 'استيراد PDF', () => doImportPdf()],
           ].map(([icon, label, action]: any) => (
@@ -1071,7 +1178,7 @@ export default function App() {
           </Svg>
           <Text style={s.emptyTitle}>لا توجد مستندات بعد</Text>
           <Text style={s.emptySub}>اضغط زر المسح، وسيتعرف التطبيق على حواف المستند ويقصه ويحسّنه تلقائيًا.</Text>
-          <Pressable style={s.primaryBtn} onPress={() => doScanMode('document')}>
+          <Pressable style={s.primaryBtn} onPress={() => openCamera('document')}>
             <Icon name="scan" size={20} color="#fff" />
             <Text style={s.primaryBtnText}>امسح أول مستند</Text>
           </Pressable>
@@ -1344,12 +1451,12 @@ export default function App() {
         <Text style={s.screenHeroSub}>اختر نوع المسح أو الاستيراد</Text>
       </View>
       {[
-        ['scan', 'مسح مستند ذكي', 'كشف حواف وقص منظور وتحسين تلقائي', () => doScanMode('document')],
-        ['layers', 'Batch Scan متتابع', 'صفحة ورا صفحة تلقائيًا بدون ضغط إضافة', () => startBatchScan()],
-        ['id', 'بطاقة هوية', 'إرشاد وجه ثم ظهر، ومعاينة قبل الحفظ', () => startIdFlow()],
-        ['passport', 'جواز سفر', 'قص بمقاس صفحة جواز 125×88 مم', () => doScanMode('passport')],
-        ['book', 'مسح كتاب', 'تقسيم الصفحتين المتقابلتين تلقائيًا', () => doScanMode('book')],
-        ['barcode', 'QR وباركود', 'قراءة فورية مع نسخ ومشاركة', () => doBarcode()],
+        ['scan', 'مسح مستند ذكي', 'كاميرا داخل التطبيق وقص تلقائي', () => openCamera('document')],
+        ['layers', 'Batch Scan متتابع', 'أوبشن Batch داخل كاميرا المسح العادي', () => openCamera('document', undefined, true)],
+        ['id', 'بطاقة هوية', 'إرشاد وجه ثم ظهر، ومعاينة قبل الحفظ', () => openCamera('id')],
+        ['passport', 'جواز سفر', 'قص بمقاس صفحة جواز 125×88 مم', () => openCamera('passport')],
+        ['book', 'مسح كتاب', 'تقسيم الصفحتين المتقابلتين تلقائيًا', () => openCamera('book')],
+        ['barcode', 'QR وباركود', 'قراءة فورية مع نسخ ومشاركة', () => openCamera('qr')],
         ['image', 'استيراد صور', 'تحسين ذكي للصور من المعرض', () => doImport()],
         ['file', 'استيراد PDF', 'تحويل صفحات PDF إلى مستند قابل للتحرير', () => doImportPdf()],
       ].map(([icon, title, sub, action]: any) => (
@@ -1435,7 +1542,7 @@ export default function App() {
           }} />
           <ToolBtn icon="share" label="مشاركة" onPress={() => exportPdf(doc)} />
           <ToolBtn icon="text" label="OCR" onPress={() => { setPageIdx(0); setScreen('edit'); }} />
-          <ToolBtn icon="scan" label="إضافة صفحة" onPress={() => doScanMode('document', doc)} />
+          <ToolBtn icon="scan" label="إضافة صفحة" onPress={() => openCamera('document', doc)} />
           <ToolBtn icon="image" label="استيراد" onPress={() => doImport(doc)} />
           <ToolBtn icon="wand" label="تسمية ذكية" onPress={() => smartRename(doc)} />
           <ToolBtn icon="copy" label="نسخ المستند" onPress={() => duplicateDoc(doc)} />
@@ -1625,7 +1732,7 @@ export default function App() {
             <Icon name="image" size={22} color={t.primaryDark} />
           </Pressable>
           <Animated.View style={[s.fabWrap, {transform: [{scale: fabScale}]}]}>
-            <Pressable style={s.fab} onPress={() => setScanSheet(true)}>
+            <Pressable style={s.fab} onPress={() => openCamera('document')}>
               <GradientBg from={t.primary} to={t.primaryDark} />
               <Icon name="scan" size={31} color="#fff" sw={2.1} />
             </Pressable>
@@ -1640,6 +1747,222 @@ export default function App() {
         {tabBtn('tools', 'wand', 'أدوات')}
         {tabBtn('settings', 'settings', 'الإعدادات')}
       </View>
+
+      <Modal visible={camOpen} animationType="slide" onRequestClose={() => {
+        if (camReview) setCamReview(false);
+        else if (camPages.length) setCamReview(true);
+        else setCamOpen(false);
+      }}>
+        <View style={{flex: 1, backgroundColor: '#000', direction: 'rtl'}}>
+          {!camReview ? (
+            <>
+              <ScanCameraView style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0}} />
+              {/* guide frame */}
+              <View pointerEvents="none" style={{position: 'absolute', top: '16%', start: '7%', end: '7%',
+                aspectRatio: camMode === 'id' ? 1.586 : camMode === 'passport' ? 1.42 : camMode === 'book' ? 1.35 : camMode === 'qr' ? 1 : 0.72,
+                maxHeight: '52%', alignSelf: 'center', borderWidth: 2.5, borderColor: 'rgba(255,255,255,0.9)',
+                borderRadius: 18}}>
+                <View style={{position: 'absolute', start: 0, end: 0, top: '50%', height: 2, backgroundColor: t.primary, opacity: 0.85}} />
+              </View>
+              {/* top bar */}
+              <View style={{flexDirection: 'row', alignItems: 'center', paddingTop: 44, paddingHorizontal: 16, gap: 10}}>
+                <Pressable onPress={() => camPages.length ? setCamReview(true) : setCamOpen(false)}
+                  style={{width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center'}}>
+                  <Icon name="x" size={20} color="#fff" />
+                </Pressable>
+                <View style={{flex: 1}}>
+                  <Text style={{color: '#fff', fontWeight: '900', fontSize: 17}}>
+                    {camMode === 'id' ? (camPages.length ? 'ظهر البطاقة' : 'وجه البطاقة')
+                      : CAM_MODES.find(m => m[0] === camMode)?.[2]}
+                  </Text>
+                  <Text style={{color: 'rgba(255,255,255,0.85)', fontSize: 12.5}}>
+                    {CAM_MODES.find(m => m[0] === camMode)?.[3]}
+                  </Text>
+                </View>
+                <Pressable onPress={() => { const v = !torch; setTorch(v); Native.setCameraTorch(v).catch(() => {}); }}
+                  style={{width: 42, height: 42, borderRadius: 21, backgroundColor: torch ? t.primary : 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center'}}>
+                  <Icon name="sun" size={20} color="#fff" />
+                </Pressable>
+              </View>
+              {/* modes row — always visible on camera page */}
+              <View style={{position: 'absolute', bottom: 218, start: 0, end: 0}}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{gap: 8, paddingHorizontal: 14, justifyContent: 'center', flexGrow: 1}}>
+                  {CAM_MODES.map(([key, icon, label]) => {
+                    const active = camMode === key;
+                    return (
+                      <Pressable key={key} onPress={() => setCamMode(key)} style={{
+                        flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14,
+                        paddingVertical: 9, borderRadius: 999,
+                        backgroundColor: active ? t.primary : 'rgba(0,0,0,0.55)',
+                        borderWidth: 1, borderColor: active ? t.primary : 'rgba(255,255,255,0.4)'}}>
+                        <Icon name={icon} size={16} color="#fff" />
+                        <Text style={{color: '#fff', fontWeight: '900', fontSize: 13}}>{label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+              {/* bottom controls */}
+              <View style={{position: 'absolute', bottom: 0, start: 0, end: 0, paddingBottom: 26, paddingTop: 12,
+                backgroundColor: 'rgba(0,0,0,0.45)'}}>
+                {/* thumbnails strip + count */}
+                <View style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10, minHeight: 58}}>
+                  <Pressable disabled={!camPages.length} onPress={() => { setCamSel(camPages.length - 1); setCamReview(true); }}
+                    style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
+                    {camPages.length ? (
+                      <Image source={{uri: 'file://' + camPages[camPages.length - 1].path}}
+                        style={{width: 42, height: 54, borderRadius: 8, borderWidth: 2, borderColor: '#fff'}} resizeMode="cover" />
+                    ) : (
+                      <View style={{width: 42, height: 54, borderRadius: 8, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.5)',
+                        alignItems: 'center', justifyContent: 'center'}}>
+                        <Icon name="image" size={18} color="rgba(255,255,255,0.7)" />
+                      </View>
+                    )}
+                    <View>
+                      <Text style={{color: '#fff', fontWeight: '900', fontSize: 15}}>{camPages.length} صورة</Text>
+                      <Text style={{color: 'rgba(255,255,255,0.8)', fontSize: 11.5}}>
+                        {camPages.length ? 'اضغط للمراجعة والتعديل' : 'لسه ما مسحتش'}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flex: 1}}
+                    contentContainerStyle={{gap: 7, paddingEnd: 4}}>
+                    {camPages.map((p, i) => (
+                      <Pressable key={p.path + i} onPress={() => { setCamSel(i); setCamReview(true); }}>
+                        <Image source={{uri: 'file://' + p.path}}
+                          style={{width: 38, height: 50, borderRadius: 7, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.75)'}} resizeMode="cover" />
+                        <Text style={{color: '#fff', fontSize: 10, fontWeight: '900', textAlign: 'center'}}>{i + 1}</Text>
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                  {/* Batch option inside normal scan */}
+                  <Pressable onPress={() => setCamBatch(v => !v)} style={{
+                    flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13,
+                    paddingVertical: 10, borderRadius: 999,
+                    backgroundColor: camBatch ? t.primary : 'rgba(255,255,255,0.16)',
+                    borderWidth: 1, borderColor: camBatch ? t.primary : 'rgba(255,255,255,0.45)'}}>
+                    <Icon name="layers" size={16} color="#fff" />
+                    <Text style={{color: '#fff', fontWeight: '900', fontSize: 13}}>Batch {camBatch ? 'شغال' : 'مقفول'}</Text>
+                  </Pressable>
+                </View>
+                <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 34, marginTop: 14}}>
+                  <Pressable disabled={!camPages.length} onPress={() => finishCamera(camPages)}
+                    style={{width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center',
+                      backgroundColor: camPages.length ? t.primary : 'rgba(255,255,255,0.18)'}}>
+                    <Icon name="check" size={26} color="#fff" sw={2.6} />
+                  </Pressable>
+                  <Pressable onPress={capturePage} disabled={camBusy} style={{
+                    width: 82, height: 82, borderRadius: 41, borderWidth: 5, borderColor: '#fff',
+                    backgroundColor: camBusy ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.92)',
+                    alignItems: 'center', justifyContent: 'center'}}>
+                    {camBusy ? <ActivityIndicator color={t.primaryDark} /> : <Icon name="camera" size={34} color={t.primaryDark} />}
+                  </Pressable>
+                  <Pressable onPress={() => doImport(camAppendRef.current || undefined)}
+                    style={{width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.18)'}}>
+                    <Icon name="image" size={24} color="#fff" />
+                  </Pressable>
+                </View>
+                <Text style={{color: 'rgba(255,255,255,0.85)', textAlign: 'center', fontSize: 12, marginTop: 10}}>
+                  {camBatch ? 'Batch شغال: امسح ورقة ورا التانية من غير خروج' : 'فعّل Batch لو هتمسح صفحات كتير ورا بعض'}
+                </Text>
+              </View>
+            </>
+          ) : (
+            /* ---------- review captured pages ---------- */
+            <View style={{flex: 1, backgroundColor: t.bg}}>
+              <View style={{flexDirection: 'row', alignItems: 'center', paddingTop: 44, paddingHorizontal: 16, gap: 10}}>
+                <Pressable style={s.iconBtn} onPress={() => setCamReview(false)}>
+                  <Icon name="camera" size={20} color={t.text} />
+                </Pressable>
+                <View style={{flex: 1}}>
+                  <Text style={s.subHeaderTitle}>مراجعة المسح ({camPages.length})</Text>
+                  <Text style={s.docMeta}>عدّل أو امسح أي صفحة، أو امسح ورقة تانية</Text>
+                </View>
+                <Pressable disabled={!camPages.length || camBusy} onPress={() => finishCamera(camPages)}
+                  style={{backgroundColor: t.primary, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11}}>
+                  <Text style={{color: '#fff', fontWeight: '900'}}>حفظ</Text>
+                </Pressable>
+              </View>
+              {camPages[camSel] ? (
+                <Image source={{uri: 'file://' + camPages[camSel].path}}
+                  style={{flex: 1, margin: 16, borderRadius: 18, backgroundColor: t.chip}} resizeMode="contain" />
+              ) : null}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{gap: 9, paddingHorizontal: 16, paddingBottom: 8}}>
+                {camPages.map((p, i) => (
+                  <Pressable key={p.path + i} onPress={() => setCamSel(i)}>
+                    <Image source={{uri: 'file://' + p.path}} resizeMode="cover"
+                      style={{width: 54, height: 70, borderRadius: 10, borderWidth: i === camSel ? 3 : 1,
+                        borderColor: i === camSel ? t.primary : t.line}} />
+                    <Text style={{color: t.sub, fontSize: 11, fontWeight: '900', textAlign: 'center', marginTop: 3}}>{i + 1}</Text>
+                  </Pressable>
+                ))}
+                <Pressable onPress={() => setCamReview(false)} style={{width: 54, height: 70, borderRadius: 10,
+                  borderWidth: 1.5, borderColor: t.primary, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center'}}>
+                  <Icon name="plus" size={22} color={t.primaryDark} />
+                  <Text style={{color: t.primaryDark, fontSize: 10, fontWeight: '900'}}>ورقة تانية</Text>
+                </Pressable>
+              </ScrollView>
+              <View style={{flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: 10, paddingBottom: 30, paddingTop: 8}}>
+                <ToolBtn icon="crop" label="قص الزوايا" onPress={() => {
+                  const p = camPages[camSel];
+                  if (p?.corners?.length === 8) {
+                    setCorners([[p.corners[0],p.corners[1]],[p.corners[2],p.corners[3]],[p.corners[4],p.corners[5]],[p.corners[6],p.corners[7]]]);
+                  }
+                  setCamCrop(true);
+                }} />
+                <ToolBtn icon="rotateR" label="تدوير" onPress={() => camEditPage(camSel, 'rotate')} />
+                <ToolBtn icon="wand" label="تحسين" onPress={() => camEditPage(camSel, 'magic')} />
+                <ToolBtn icon="file" label="أبيض وأسود" onPress={() => camEditPage(camSel, 'bw')} />
+                <ToolBtn icon="image" label="الأصل" onPress={() => camEditPage(camSel, 'original')} />
+                <ToolBtn icon="trash" label="حذف" danger onPress={() => {
+                  const next = camPages.filter((_, i) => i !== camSel);
+                  setCamPages(next); setCamSel(Math.max(0, Math.min(camSel, next.length - 1)));
+                  if (!next.length) setCamReview(false);
+                }} />
+              </View>
+              {camBusy ? (
+                <View style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0,
+                  backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center'}}>
+                  <ActivityIndicator size="large" color="#fff" />
+                </View>
+              ) : null}
+            </View>
+          )}
+        </View>
+      </Modal>
+
+      <Modal visible={camCrop && !!camPages[camSel]} transparent animationType="slide" onRequestClose={() => setCamCrop(false)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '94%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>قص الزوايا بدقة</Text>
+            <Text style={[s.infoText, {marginBottom: 12}]}>اسحب الزوايا الأربع على حواف المستند.</Text>
+            {camPages[camSel] ? (
+              <CornerEditor uri={'file://' + camPages[camSel].originalPath} corners={corners} setCorners={setCorners} color={t.primary} />
+            ) : null}
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                const p = camPages[camSel]; if (!p) return;
+                setCamBusy(true);
+                try {
+                  const flat = corners.flat();
+                  const out: string = await Native.perspectiveCrop(p.originalPath, flat);
+                  setCamPages(prev => prev.map((x, i) => i === camSel ? {...x, path: out, corners: flat} : x));
+                  setCamCrop(false);
+                } catch (e: any) { Alert.alert('تعذر القص', String(e?.message || e)); }
+                finally { setCamBusy(false); }
+              }}>
+                <Icon name="check" size={18} color="#fff" /><Text style={s.primaryBtnText}>تطبيق القص</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setCamCrop(false)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={scanSheet} transparent animationType="slide" onRequestClose={() => setScanSheet(false)}>
         <Pressable style={s.sheetBackdrop} onPress={() => setScanSheet(false)}>

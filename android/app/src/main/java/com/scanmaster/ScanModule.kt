@@ -68,6 +68,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.json.JSONArray
 import com.googlecode.tesseract.android.TessBaseAPI
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 
 class ScanModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext), ActivityEventListener {
@@ -282,6 +285,203 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             } catch (e: Exception) {
                 promise.reject("IMPORT_FAILED", e.message, e)
             }
+        }.start()
+    }
+
+
+    // ---------- in-app camera (CameraX) ----------
+    @ReactMethod
+    fun captureCamera(promise: Promise) {
+        val view = CameraPreviewView.activeView
+        if (view == null) { promise.reject("CAMERA_NOT_READY", "الكاميرا غير جاهزة"); return }
+        view.capture(promise)
+    }
+
+    @ReactMethod
+    fun setCameraTorch(on: Boolean, promise: Promise) {
+        CameraPreviewView.activeView?.setTorch(on)
+        promise.resolve(on)
+    }
+
+    /**
+     * Rotation needed to make text upright, from ML Kit line angles.
+     * Median line direction snapped to 0/90/180/270. 0 when unsure.
+     */
+    private fun mlKitTextRotation(sample: Bitmap): Int {
+        return try {
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val result = Tasks.await(recognizer.process(InputImage.fromBitmap(sample, 0)), 20, TimeUnit.SECONDS)
+            val angles = mutableListOf<Double>()
+            for (block in result.textBlocks) for (line in block.lines) {
+                val pts = line.cornerPoints ?: continue
+                if (pts.size < 2) continue
+                val dx = (pts[1].x - pts[0].x).toDouble()
+                val dy = (pts[1].y - pts[0].y).toDouble()
+                if (kotlin.math.hypot(dx, dy) < 24) continue
+                var deg = Math.toDegrees(kotlin.math.atan2(dy, dx))
+                if (deg < 0) deg += 360
+                angles.add(deg)
+            }
+            recognizer.close()
+            if (angles.size < 2) return 0
+            angles.sort()
+            val median = angles[angles.size / 2]
+            // Line direction ~0 = upright, ~90 = text runs downward (rotate -90),
+            // ~180 = upside down, ~270 = text runs upward (rotate +90).
+            when {
+                median < 45 || median >= 315 -> 0
+                median < 135 -> 270
+                median < 225 -> 180
+                else -> 90
+            }
+        } catch (e: Exception) { 0 }
+    }
+
+    /** Bake EXIF into pixels, then straighten by text direction. Returns upright file. */
+    private fun bakeOrientation(file: File, forcePortrait: Boolean): File {
+        try {
+            val orientation = FileInputStream(file).use { input ->
+                ExifInterface(input).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }
+            var bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return file
+            var changed = false
+            if (orientation != ExifInterface.ORIENTATION_NORMAL &&
+                orientation != ExifInterface.ORIENTATION_UNDEFINED) {
+                bmp = applyExifOrientation(bmp, orientation); changed = true
+            }
+            // Text-direction check on a sample (ML Kit angles, Tesseract fallback).
+            val scale = 1100f / max(bmp.width, bmp.height)
+            val sample = if (scale < 1f) Bitmap.createScaledBitmap(
+                bmp, max(1, (bmp.width * scale).toInt()), max(1, (bmp.height * scale).toInt()), true) else bmp
+            var rotation = mlKitTextRotation(sample)
+            if (rotation == 0) rotation = detectTextRotation(sample)
+            if (sample !== bmp) sample.recycle()
+            // Portrait modes: a landscape page is sideways by definition;
+            // if text check was unsure, rotate so the long side is vertical.
+            if (rotation == 0 && forcePortrait && bmp.width > bmp.height) rotation = 90
+            if (rotation != 0) { bmp = rotateBitmap(bmp, rotation); changed = true }
+            if (changed) {
+                FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
+            }
+            bmp.recycle()
+        } catch (e: Exception) { /* keep original */ }
+        return file
+    }
+
+    private fun detectCornersInternal(path: String): Pair<FloatArray, Boolean> {
+        val full = loadBitmap(path, 900)
+        val w = full.width; val h = full.height
+        val px = IntArray(w * h); full.getPixels(px, 0, w, 0, 0, w, h)
+        val gray = FloatArray(w * h)
+        for (i in px.indices) {
+            val c = px[i]
+            gray[i] = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+        }
+        var tl = floatArrayOf(0.04f, 0.04f); var tr = floatArrayOf(0.96f, 0.04f)
+        var br = floatArrayOf(0.96f, 0.96f); var bl = floatArrayOf(0.04f, 0.96f)
+        var bestTl = Float.MAX_VALUE; var bestTr = -Float.MAX_VALUE
+        var bestBr = -Float.MAX_VALUE; var bestBl = Float.MAX_VALUE
+        var edgeCount = 0
+        for (y in 2 until h - 2) for (x in 2 until w - 2) {
+            val i = y * w + x
+            val gx = gray[i + 1] - gray[i - 1]; val gy = gray[i + w] - gray[i - w]
+            if (kotlin.math.abs(gx) + kotlin.math.abs(gy) < 42f) continue
+            edgeCount++
+            val nx = x.toFloat() / w; val ny = y.toFloat() / h
+            val sum = nx + ny; val diff = nx - ny
+            if (sum < bestTl) { bestTl = sum; tl = floatArrayOf(nx, ny) }
+            if (diff > bestTr) { bestTr = diff; tr = floatArrayOf(nx, ny) }
+            if (sum > bestBr) { bestBr = sum; br = floatArrayOf(nx, ny) }
+            if (diff < bestBl) { bestBl = diff; bl = floatArrayOf(nx, ny) }
+        }
+        full.recycle()
+        val cx = (tl[0] + tr[0] + br[0] + bl[0]) / 4f
+        val cy = (tl[1] + tr[1] + br[1] + bl[1]) / 4f
+        fun expand(p: FloatArray) = floatArrayOf(
+            (cx + (p[0] - cx) * 1.025f).coerceIn(0f, 1f),
+            (cy + (p[1] - cy) * 1.025f).coerceIn(0f, 1f))
+        val pts = listOf(expand(tl), expand(tr), expand(br), expand(bl))
+        val flat = FloatArray(8)
+        pts.forEachIndexed { i, p -> flat[i * 2] = p[0]; flat[i * 2 + 1] = p[1] }
+        // Quad must cover a sane area, otherwise keep the full frame.
+        val area = kotlin.math.abs(
+            (flat[0] * flat[3] - flat[2] * flat[1]) + (flat[2] * flat[5] - flat[4] * flat[3]) +
+            (flat[4] * flat[7] - flat[6] * flat[5]) + (flat[6] * flat[1] - flat[0] * flat[7])) / 2f
+        return flat to (edgeCount > (w * h) / 200 && area in 0.18f..0.99f)
+    }
+
+    private fun perspectiveCropInternal(path: String, flat: FloatArray): String {
+        val src = loadBitmap(path, 4200)
+        val w = src.width.toFloat(); val h = src.height.toFloat()
+        val srcPts = FloatArray(8)
+        for (i in 0 until 4) {
+            srcPts[i * 2] = flat[i * 2].coerceIn(0f, 1f) * w
+            srcPts[i * 2 + 1] = flat[i * 2 + 1].coerceIn(0f, 1f) * h
+        }
+        fun dist(a: Int, b: Int): Float {
+            val dx = srcPts[a * 2] - srcPts[b * 2]; val dy = srcPts[a * 2 + 1] - srcPts[b * 2 + 1]
+            return kotlin.math.sqrt(dx * dx + dy * dy)
+        }
+        val outW = max(200, ((dist(0, 1) + dist(3, 2)) / 2f).toInt())
+        val outH = max(200, ((dist(0, 3) + dist(1, 2)) / 2f).toInt())
+        val dstPts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+        val matrix = Matrix()
+        if (!matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 4)) return path
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out); canvas.drawColor(Color.WHITE)
+        canvas.drawBitmap(src, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        src.recycle()
+        return saveBitmap(out, "crop")
+    }
+
+    /**
+     * Full capture pipeline: bake orientation upright, auto edge crop,
+     * mode finishing (passport aspect / book split handled in JS).
+     * Resolves {path, corners:[8 normalized], detected}.
+     */
+    @ReactMethod
+    fun processCaptured(path: String, mode: String, promise: Promise) {
+        Thread {
+            try {
+                val forcePortrait = mode == "document" || mode == "id" || mode == "passport"
+                val upright = bakeOrientation(File(path), forcePortrait)
+                val (flat, detected) = detectCornersInternal(upright.absolutePath)
+                var finalPath = upright.absolutePath
+                if (detected && mode != "qr") {
+                    finalPath = perspectiveCropInternal(upright.absolutePath, flat)
+                    // Cropped page: re-check text direction once more.
+                    bakeOrientation(File(finalPath), forcePortrait)
+                }
+                val corners = Arguments.createArray()
+                flat.forEach { corners.pushDouble(it.toDouble()) }
+                val out = Arguments.createMap()
+                out.putString("path", finalPath)
+                out.putString("originalPath", upright.absolutePath)
+                out.putArray("corners", corners)
+                out.putBoolean("detected", detected)
+                promise.resolve(out)
+            } catch (e: Exception) { promise.reject("PROCESS_FAILED", e.message, e) }
+        }.start()
+    }
+
+    @ReactMethod
+    fun decodeBarcodeImage(path: String, promise: Promise) {
+        Thread {
+            try {
+                val bmp = loadBitmap(path, 1600)
+                val options = BarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS).build()
+                val scanner = BarcodeScanning.getClient(options)
+                val codes = Tasks.await(
+                    scanner.process(InputImage.fromBitmap(bmp, 0)), 20, TimeUnit.SECONDS)
+                scanner.close(); bmp.recycle()
+                val out = Arguments.createMap()
+                val first = codes.firstOrNull()
+                out.putString("rawValue", first?.rawValue ?: "")
+                out.putString("displayValue", first?.displayValue ?: first?.rawValue ?: "")
+                promise.resolve(out)
+            } catch (e: Exception) { promise.reject("BARCODE_FAILED", e.message, e) }
         }.start()
     }
 
@@ -523,15 +723,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     private fun autoOrientFile(file: File) {
         try {
             if (!file.exists() || file.length() == 0L) return
-            val sample = loadBitmap(file.absolutePath, 1100)
-            val rotation = detectTextRotation(sample)
-            sample.recycle()
-            if (rotation == 0) return
-            val full = loadBitmap(file.absolutePath, 6000)
-            val rotated = rotateBitmap(full, rotation)
-            FileOutputStream(file).use { rotated.compress(Bitmap.CompressFormat.JPEG, 97, it) }
-            if (rotated !== full) rotated.recycle()
-            full.recycle()
+            bakeOrientation(file, false)
         } catch (e: Exception) { /* keep the original page untouched on any failure */ }
     }
 

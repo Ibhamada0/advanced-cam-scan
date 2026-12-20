@@ -10,5 +10,5 @@ class ScanPackage : ReactPackage {
         listOf(ScanModule(reactContext))
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
-        emptyList()
+        listOf(CameraPreviewManager())
 }
