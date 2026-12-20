@@ -39,7 +39,7 @@ const TextInput = (props: any) => {
 const Native = NativeModules.ScanNative;
 // Scanner runs as a full native Activity (ScannerActivity) since v3.2:
 // the RN-embedded CameraX preview stayed black on the user's S23 Ultra.
-type CamPage = {path: string; originalPath: string; corners: number[]};
+type CamPage = {path: string; originalPath: string; corners: number[]; basePath?: string; filter?: string};
 const CAM_MODES = [
   ['document', 'scan', 'مستند', 'خلّي المستند كله جوه الإطار'],
   ['id', 'id', 'بطاقة', 'صوّر وجه البطاقة الأول وبعدين ظهرها'],
@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '3.6';
+const APP_VERSION = '4.0';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -58,7 +58,7 @@ function compareVersions(a: string, b: string): number {
   }
   return 0;
 }
-const {width: W} = Dimensions.get('window');
+const {width: W, height: H} = Dimensions.get('window');
 type UpdateInfo = {version: string; size: number; date: string; notes: string; url: string; name: string};
 type UpdatePhase = 'checking' | 'available' | 'downloading' | 'installing' | 'uptodate' | 'error';
 function fmtMB(bytes: number): string {
@@ -87,7 +87,8 @@ function cleanNotes(body: string): string {
 
 
 type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean};
-type Screen = 'home' | 'folders' | 'settings' | 'doc' | 'edit' | 'about' | 'tools';
+type Screen = 'home' | 'documents' | 'folders' | 'settings' | 'doc' | 'edit' | 'about' | 'tools' | 'account' | 'review';
+type ReviewAfter = 'pdf' | 'word' | 'ocr' | null;
 type Filter = 'original' | 'magic' | 'document' | 'enhance' | 'photo' | 'vivid' | 'warm' | 'cool' | 'gray' | 'bw' | 'sepia' | 'invert';
 
 const FILTERS: {key: Filter; label: string; hint: string}[] = [
@@ -103,6 +104,23 @@ const FILTERS: {key: Filter; label: string; hint: string}[] = [
   {key: 'cool', label: 'بارد', hint: 'حرارة لون'},
   {key: 'sepia', label: 'سيبيا', hint: 'كلاسيكي'},
   {key: 'invert', label: 'عكس', hint: 'نيجاتيف'},
+];
+// فلاتر شاشة المراجعة بعد المسح — كلها منفذة بدوال Native الحالية فقط
+const REVIEW_FILTERS: {key: string; label: string; tint: string}[] = [
+  {key: 'original', label: 'أصلي', tint: 'transparent'},
+  {key: 'lighten', label: 'تفتيح', tint: 'rgba(255,255,255,0.35)'},
+  {key: 'enhance', label: 'تحسين', tint: 'rgba(11,155,126,0.18)'},
+  {key: 'magic', label: 'سحري', tint: 'rgba(124,58,237,0.20)'},
+  {key: 'noshadow', label: 'بدون ظل', tint: 'rgba(37,99,235,0.16)'},
+  {key: 'document', label: 'مستند', tint: 'rgba(255,255,255,0.22)'},
+  {key: 'bw', label: 'أبيض وأسود', tint: 'rgba(0,0,0,0.28)'},
+  {key: 'gray', label: 'رمادي', tint: 'rgba(120,120,120,0.35)'},
+  {key: 'photo', label: 'صورة', tint: 'rgba(234,88,12,0.16)'},
+  {key: 'vivid', label: 'زاهي', tint: 'rgba(219,39,119,0.20)'},
+  {key: 'warm', label: 'دافئ', tint: 'rgba(245,158,11,0.25)'},
+  {key: 'cool', label: 'بارد', tint: 'rgba(56,189,248,0.25)'},
+  {key: 'sepia', label: 'سيبيا', tint: 'rgba(146,64,14,0.30)'},
+  {key: 'invert', label: 'عكس', tint: 'rgba(20,20,40,0.45)'},
 ];
 const DEFAULT_FOLDERS = ['الكل', 'شخصي', 'شغل', 'فواتير', 'هوية وأوراق'];
 type Theme = {bg: string; card: string; text: string; sub: string; line: string; primary: string; primaryDark: string; soft: string; danger: string; header: string; onHeader: string; chip: string};
@@ -175,6 +193,18 @@ function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; siz
     checkSquare: (<><Rect x="4" y="4" width="16" height="16" rx="3" /><Path d="M8 12.5l3 3 5-6" /></>),
     more: (<><Circle cx="12" cy="5" r="1.4" /><Circle cx="12" cy="12" r="1.4" /><Circle cx="12" cy="19" r="1.4" /></>),
     copy: (<><Rect x="9" y="9" width="11" height="11" rx="2" /><Path d="M5 15V6a2 2 0 0 1 2-2h9" /></>),
+    user: (<><Circle cx="12" cy="8" r="4" /><Path d="M4 21c1.2-4 4.5-6 8-6s6.8 2 8 6" /></>),
+    clock: (<><Circle cx="12" cy="12" r="9" /><Path d="M12 7v5l3.5 2" /></>),
+    board: (<><Rect x="3" y="4" width="18" height="12" rx="2" /><Path d="M12 16v3M8 21l4-2 4 2M7 12l3-3 3 2 4-4" /></>),
+    word: (<><Path d="M7 3h7l5 5v13H7z" /><Path d="M14 3v5h5M9.5 12l1.5 5 1.6-4 1.6 4 1.3-5" /></>),
+    long: (<><Rect x="7" y="2.5" width="10" height="19" rx="2" /><Path d="M10 7h4M10 11h4M10 15h4" /></>),
+    reorder: (<Path d="M8 5h12M8 12h12M8 19h12M4 5v.01M4 12v.01M4 19v.01" />),
+    extract: (<><Path d="M7 3h7l5 5v13H7z" /><Path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5" /></>),
+    compress: (<Path d="M9 4H5a1 1 0 0 0-1 1v4M15 4h4a1 1 0 0 1 1 1v4M9 20H5a1 1 0 0 1-1-1v-4M15 20h4a1 1 0 0 0 1-1v-4M9 9l-4-4M15 9l4-4M9 15l-4 4M15 15l4 4" />),
+    heart: (<Path d="M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8 2.8c0 5.7-8 10.7-8 10.7z" />),
+    refresh: (<><Path d="M20 12a8 8 0 1 1-2.3-5.6" /><Path d="M20 3v5h-5" /></>),
+    shield: (<><Path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><Path d="M9 12l2 2 4-4" /></>),
+    table: (<><Rect x="3" y="4" width="18" height="16" rx="2" /><Path d="M3 10h18M3 15h18M9 4v16M15 4v16" /></>),
   };
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
@@ -455,16 +485,33 @@ export default function App() {
   const batchPausedRef = useRef(false);
   const batchPathsRef = useRef<string[]>([]);
   const [scanModeSel, setScanModeSel] = useState('document');
-  const [camOpen, setCamOpen] = useState(false);
   const [camMode, setCamMode] = useState<string>('document');
   const [camBatch, setCamBatch] = useState(false);
+  // صفحات شاشة المراجعة بعد المسح/الاستيراد قبل الحفظ النهائي
   const [camPages, setCamPages] = useState<CamPage[]>([]);
-  const [camReview, setCamReview] = useState(false);
   const [camSel, setCamSel] = useState(0);
   const [camBusy, setCamBusy] = useState(false);
-  const [torch, setTorch] = useState(false);
   const camAppendRef = useRef<Doc | null>(null);
   const [camCrop, setCamCrop] = useState(false);
+  const [reviewTitle, setReviewTitle] = useState('');
+  const [reviewImported, setReviewImported] = useState(false);
+  const [reviewAppendId, setReviewAppendId] = useState<string | null>(null);
+  const [reviewAfter, setReviewAfter] = useState<ReviewAfter>(null);
+  const [reviewFolder, setReviewFolder] = useState('شخصي');
+  const [reviewFilter, setReviewFilter] = useState('original');
+  const [applyAllFilters, setApplyAllFilters] = useState(false);
+  const [showManagePages, setShowManagePages] = useState(false);
+  const [showAddSheet, setShowAddSheet] = useState(false);
+  const [drawTarget, setDrawTarget] = useState<'doc' | 'review'>('doc');
+  const [toolTab, setToolTab] = useState('scan');
+  const [favOnly, setFavOnly] = useState(false);
+  const [shareDoc, setShareDoc] = useState<Doc | null>(null);
+  const [shareQuality, setShareQuality] = useState('high');
+  const [pickerTool, setPickerTool] = useState<string | null>(null);
+  const [extractDoc, setExtractDoc] = useState<Doc | null>(null);
+  const [extractSel, setExtractSel] = useState<number[]>([]);
+  const [reorderDocId, setReorderDocId] = useState<string | null>(null);
+  const [mergePicker, setMergePicker] = useState(false);
   const [idFlow, setIdFlow] = useState<{step: number; front: string | null; back: string | null} | null>(null);
   const [adjust, setAdjust] = useState({brightness: 0, contrast: 0, saturation: 0, sharpness: 25, temperature: 0});
   const [showAdjust, setShowAdjust] = useState(false);
@@ -486,16 +533,6 @@ export default function App() {
   const [updateProgress, setUpdateProgress] = useState({downloaded: 0, total: 0, percent: 0, speedBps: 0, etaSec: -1});
   const [updateError, setUpdateError] = useState('');
   const fade = useRef(new Animated.Value(0)).current;
-  const scanLine = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (!camOpen || camReview) return;
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(scanLine, {toValue: 1, duration: 1600, useNativeDriver: false}),
-      Animated.timing(scanLine, {toValue: 0, duration: 1600, useNativeDriver: false}),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [camOpen, camReview, scanLine]);
   const fabScale = useRef(new Animated.Value(1)).current;
 
   const showToast = useCallback((msg: string) => {
@@ -507,7 +544,7 @@ export default function App() {
     setUpdatePhase('downloading');
     setUpdateProgress({downloaded: 0, total: info.size || 0, percent: 0, speedBps: 0, etaSec: -1});
     try {
-      await Linking.openURL(info.url); const r = 'installing';
+      await Linking.openURL(info.url); const r: string = 'installing';
       if (r === 'cancelled') { setUpdatePhase('available'); return; }
       if (r === 'needs-permission') {
         setUpdatePhase('error');
@@ -627,9 +664,10 @@ export default function App() {
   const visible = useMemo(() => {
     const list = docs.filter(d =>
       (folder === 'الكل' || d.folder === folder) &&
+      (!favOnly || d.favorite) &&
       (query.trim() === '' || d.title.includes(query.trim())));
     return [...list].sort((a, b) => sortNew ? b.updatedAt - a.updatedAt : a.title.localeCompare(b.title, 'ar'));
-  }, [docs, folder, query, sortNew]);
+  }, [docs, folder, query, sortNew, favOnly]);
   const totalPages = docs.reduce((n, d) => n + d.pages.length, 0);
 
   const enhanceAll = useCallback(async (paths: string[]) => {
@@ -640,24 +678,28 @@ export default function App() {
     return out;
   }, []);
 
-  const createDocFromPaths = useCallback(async (paths: string[], imported: boolean) => {
+  // كل مسح/استيراد جديد يمر أولًا بشاشة مراجعة (عنوان، فلاتر، إدارة صفحات) قبل الحفظ
+  const beginReviewPages = useCallback((pages: CamPage[], imported: boolean,
+      opts?: {title?: string; appendId?: string | null; after?: ReviewAfter}) => {
+    if (!pages.length) return;
+    setCamPages(pages.map(pg => ({...pg, basePath: pg.basePath || pg.path, filter: pg.filter || 'original'})));
+    setCamSel(0);
+    setReviewImported(imported);
+    setReviewAppendId(opts?.appendId || null);
+    setReviewAfter(opts?.after || null);
+    setReviewFilter('original');
+    setApplyAllFilters(false);
+    const appendDoc = opts?.appendId ? docs.find(d => d.id === opts.appendId) : null;
+    setReviewTitle(opts?.title || appendDoc?.title || autoTitle());
+    setReviewFolder(appendDoc?.folder || (folder === 'الكل' ? 'شخصي' : folder));
+    setScreen('review');
+  }, [docs, folder]);
+
+  const createDocFromPaths = useCallback(async (paths: string[], imported: boolean,
+      opts?: {title?: string; after?: ReviewAfter}) => {
     if (!paths.length) return;
-    setBusy('جارٍ تجهيز المستند…');
-    try {
-      const finalPaths = (imported ? autoEnhance : autoEnhanceScanned) ? await enhanceAll(paths) : paths;
-      const id = `doc_${Date.now()}`;
-      const stored: string[] = await Native.storePages(id, finalPaths);
-      const doc: Doc = {
-        id, title: autoTitle(), folder: folder === 'الكل' ? 'شخصي' : folder,
-        createdAt: Date.now(), updatedAt: Date.now(), pages: stored, favorite: false,
-      };
-      setDocs(prev => [doc, ...prev]);
-      setCurrentId(id); setPageIdx(0); setScreen('doc');
-      showToast(`تم إنشاء مستند من ${stored.length} صفحة`);
-    } catch (e: any) {
-      Alert.alert('تعذر إنشاء المستند', String(e?.message || e));
-    } finally { setBusy(''); }
-  }, [autoEnhance, autoEnhanceScanned, enhanceAll, folder, showToast]);
+    beginReviewPages(paths.map(path => ({path, originalPath: path, corners: []})), imported, opts);
+  }, [beginReviewPages]);
 
   const appendPaths = useCallback(async (doc: Doc, paths: string[], imported: boolean) => {
     setBusy(imported ? 'جارٍ تحسين الصور وإضافتها…' : 'جارٍ إضافة الصفحات…');
@@ -676,10 +718,11 @@ export default function App() {
     try {
       const paths: string[] = await Native.pickImages();
       if (!paths?.length) return;
-      if (appendTo) { await appendPaths(appendTo, paths, true); }
-      else { await createDocFromPaths(paths, true); }
+      if (appendTo) {
+        beginReviewPages(paths.map(path => ({path, originalPath: path, corners: []})), true, {appendId: appendTo.id});
+      } else { await createDocFromPaths(paths, true); }
     } catch (e: any) { setBusy(''); Alert.alert('تعذر الاستيراد', String(e?.message || e)); }
-  }, [appendPaths, createDocFromPaths]);
+  }, [beginReviewPages, createDocFromPaths]);
 
   const doScan = useCallback(async (appendTo?: Doc) => {
     Animated.sequence([
@@ -738,15 +781,16 @@ export default function App() {
         : await Native.scanDocument();
       if (!raw?.length) return;
       const paths = await processModePaths(raw, mode);
-      if (appendTo) { await appendPaths(appendTo, paths, false); }
-      else { await createDocFromPaths(paths, false); }
+      if (appendTo) {
+        beginReviewPages(paths.map(path => ({path, originalPath: path, corners: []})), false, {appendId: appendTo.id});
+      } else { await createDocFromPaths(paths, false); }
     } catch (e: any) {
       setBusy('');
       Alert.alert('الماسح الذكي غير متاح',
         'تعذر تشغيل ماسح ML Kit (يحتاج خدمات Google Play محدثة). يمكنك الاستيراد من المعرض وسيتم التحسين تلقائيًا.',
         [{text: 'استيراد من المعرض', onPress: () => doImport(appendTo)}, {text: 'إلغاء', style: 'cancel'}]);
     }
-  }, [appendPaths, createDocFromPaths, doImport, processModePaths]);
+  }, [beginReviewPages, createDocFromPaths, doImport, processModePaths]);
 
   // Batch scan (CamScanner-style): capture page after page continuously.
   // The scanner reopens by itself after every page — no "add page" tap needed.
@@ -788,9 +832,10 @@ export default function App() {
     setBatchFlow(null);
     batchPathsRef.current = [];
     if (!paths.length) return;
-    if (appendTo) { await appendPaths(appendTo, paths, false); }
-    else { await createDocFromPaths(paths, false); }
-  }, [appendPaths, createDocFromPaths, doImport]);
+    if (appendTo) {
+      beginReviewPages(paths.map(path => ({path, originalPath: path, corners: []})), false, {appendId: appendTo.id});
+    } else { await createDocFromPaths(paths, false); }
+  }, [beginReviewPages, createDocFromPaths, doImport]);
 
   const scanOneSide = useCallback(async (): Promise<string | null> => {
     try {
@@ -840,7 +885,8 @@ export default function App() {
 
 
   /* ---------- in-app camera (CamScanner-style) ---------- */
-  const openCamera = useCallback(async (mode: string = 'document', appendTo?: Doc, batch = false) => {
+  const openCamera = useCallback(async (mode: string = 'document', appendTo?: Doc, batch = false,
+      opts?: {preset?: string; after?: ReviewAfter; reviewReturn?: {kind: 'add' | 'retake'; index?: number}}) => {
     setScanSheet(false);
     if (Platform.OS === 'android') {
       const granted = await PermissionsAndroid.request(
@@ -860,95 +906,77 @@ export default function App() {
       const result = await Native.openScanner(mode, batch);
       if (result?.qr) { setBarcodeResult({rawValue: result.qr, displayValue: result.qr}); return; }
       const pages: CamPage[] = Array.isArray(result?.pages) ? result.pages : [];
+      if (result?.action === 'tools') { setScreen('tools'); if (!pages.length) return; }
+      if (result?.action === 'import_images' && !pages.length) { doImport(appendTo); return; }
+      if (result?.action === 'import_files' && !pages.length) { doImportPdf(); return; }
       if (!pages.length) return;
       const finalMode = result?.mode || mode;
-      let paths = pages.map((pg: CamPage) => pg.path);
+      let outPages: CamPage[] = pages;
       if (finalMode === 'book') {
-        const split: string[] = [];
-        for (const path of paths) {
-          const parts: string[] = await Native.splitImage(path, 'vertical');
-          split.push(parts[1], parts[0]);
+        const split: CamPage[] = [];
+        for (const pg of pages) {
+          const parts: string[] = await Native.splitImage(pg.path, 'vertical');
+          // كتاب عربي: الصفحة اليمنى أولًا
+          split.push({path: parts[1], originalPath: parts[1], corners: []},
+                     {path: parts[0], originalPath: parts[0], corners: []});
         }
-        paths = split;
-      } else if (finalMode === 'id' && paths.length > 1) {
-        paths = [await Native.combineImages(paths.slice(0, 2), 'idcard')];
-      } else if (finalMode === 'passport' && paths.length) {
-        try { paths = [await Native.padToAspect(paths[0], 125 / 88)]; } catch (e) {}
+        outPages = split;
+      } else if (finalMode === 'id' && pages.length > 1) {
+        const combined: string = await Native.combineImages(pages.slice(0, 2).map(pg => pg.path), 'idcard');
+        outPages = [{path: combined, originalPath: combined, corners: []}];
+      } else if (finalMode === 'passport' && pages.length) {
+        try {
+          const padded: string = await Native.padToAspect(pages[0].path, 125 / 88);
+          outPages = [{...pages[0], path: padded, originalPath: padded}];
+        } catch (e) {}
       }
-      if (camAppendRef.current) await appendPaths(camAppendRef.current, paths, false);
-      else await createDocFromPaths(paths, false);
+      // أوضاع خاصة من صفحة الأدوات، بدوال Native الحالية فقط:
+      // شرائح/سبورة = مسح مستند + تحسين صورة؛ طابع زمني = ختم التاريخ والوقت على الصفحة
+      if (opts?.preset === 'slides') {
+        const enhanced: CamPage[] = [];
+        for (const pg of outPages) {
+          try {
+            const out: string = await Native.applyFilter(pg.path, 'photo');
+            enhanced.push({...pg, path: out, basePath: out});
+          } catch (e) { enhanced.push(pg); }
+        }
+        outPages = enhanced;
+      } else if (opts?.preset === 'timestamp') {
+        const stamp = fmtDate(Date.now());
+        const stamped: CamPage[] = [];
+        for (const pg of outPages) {
+          try {
+            const out: string = await Native.annotateImage(pg.path, '', '', '', stamp);
+            stamped.push({...pg, path: out, basePath: out});
+          } catch (e) { stamped.push(pg); }
+        }
+        outPages = stamped;
+      }
+      if (opts?.reviewReturn?.kind === 'add') {
+        setCamPages(prev => {
+          const next = [...prev, ...outPages.map(pg => ({...pg, basePath: pg.path, filter: 'original'}))];
+          setCamSel(next.length - outPages.length);
+          return next;
+        });
+        setScreen('review');
+      } else if (opts?.reviewReturn?.kind === 'retake') {
+        const idx = opts.reviewReturn.index ?? 0;
+        setCamPages(prev => {
+          const next = [...prev];
+          next.splice(idx, 1, ...outPages.map(pg => ({...pg, basePath: pg.path, filter: 'original'})));
+          return next;
+        });
+        setCamSel(idx);
+        setScreen('review');
+      } else {
+        beginReviewPages(outPages, false,
+          {appendId: camAppendRef.current?.id || null, after: opts?.after || null});
+      }
     } catch (e: any) {
       Alert.alert('تعذر فتح الكاميرا', String(e?.message || e));
     }
-  }, [appendPaths, createDocFromPaths, doImport]);
+  }, [beginReviewPages, doImport]);
 
-  const finishCamera = useCallback(async (pages: CamPage[]) => {
-    if (!pages.length) { setCamOpen(false); return; }
-    setCamBusy(true);
-    try {
-      let paths = pages.map(p => p.path);
-      if (camMode === 'id' && paths.length > 1) {
-        paths = [await Native.combineImages(paths.slice(0, 2), 'idcard')];
-      } else if (camMode === 'passport' && paths.length) {
-        try { paths = [await Native.padToAspect(paths[0], 125 / 88)]; } catch (e) {}
-      }
-      setCamOpen(false); setCamReview(false); setCamPages([]);
-      if (camAppendRef.current) await appendPaths(camAppendRef.current, paths, false);
-      else await createDocFromPaths(paths, false);
-    } catch (e: any) {
-      Alert.alert('تعذر الحفظ', String(e?.message || e));
-    } finally { setCamBusy(false); }
-  }, [appendPaths, camMode, createDocFromPaths]);
-
-  const capturePage = useCallback(async () => {
-    if (camBusy) return;
-    setCamBusy(true);
-    try {
-      const raw: string = await Native.captureCamera();
-      if (camMode === 'qr') {
-        const result = await Native.decodeBarcodeImage(raw);
-        if (result?.rawValue) { setCamOpen(false); setBarcodeResult(result); }
-        else showToast('مش شايف كود واضح — قرّب وحاول تاني');
-        return;
-      }
-      const processed = await Native.processCaptured(raw, camMode);
-      let newPages: CamPage[] = [{
-        path: processed.path, originalPath: processed.originalPath || raw,
-        corners: Array.isArray(processed.corners) ? processed.corners : [],
-      }];
-      if (camMode === 'book') {
-        const parts: string[] = await Native.splitImage(processed.path, 'vertical');
-        newPages = [parts[1], parts[0]].map(p => ({path: p, originalPath: p, corners: []}));
-      }
-      const all = [...camPages, ...newPages];
-      setCamPages(all); setCamSel(all.length - 1);
-      if (camMode === 'id') {
-        if (all.length >= 2) setCamReview(true);
-        else showToast('تمام، دلوقتي صوّر ظهر البطاقة');
-      } else if (!camBatch) {
-        setCamReview(true);
-      } else {
-        showToast(`اتمسحت صفحة ${all.length} — كمّل اللي بعدها`);
-      }
-    } catch (e: any) {
-      Alert.alert('تعذر الالتقاط', String(e?.message || e));
-    } finally { setCamBusy(false); }
-  }, [camBatch, camBusy, camMode, camPages, showToast]);
-
-  const camEditPage = useCallback(async (idx: number, action: string) => {
-    const page = camPages[idx];
-    if (!page) return;
-    setCamBusy(true);
-    try {
-      let path = page.path;
-      if (action === 'rotate') path = await Native.rotate(page.path, 90);
-      else if (action === 'magic') path = await Native.applyFilter(page.path, 'magic');
-      else if (action === 'bw') path = await Native.applyFilter(page.path, 'bw');
-      else if (action === 'original') path = page.originalPath;
-      setCamPages(prev => prev.map((p, i) => i === idx ? {...p, path} : p));
-    } catch (e: any) { Alert.alert('تعذر التعديل', String(e?.message || e)); }
-    finally { setCamBusy(false); }
-  }, [camPages]);
 
   const duplicateDoc = useCallback(async (doc: Doc) => {
     setBusy('جارٍ نسخ المستند…');
@@ -1106,6 +1134,316 @@ export default function App() {
     setDocs(prev => prev.map(d => d.id === id ? {...d, ...patch, updatedAt: Date.now()} : d));
   }, []);
 
+
+  /* ---------- شاشة المراجعة بعد المسح ---------- */
+  const applyReviewFilterTo = async (pg: CamPage, key: string): Promise<CamPage> => {
+    const base = pg.basePath || pg.path;
+    if (key === 'original') return {...pg, path: base, filter: 'original'};
+    let out: string;
+    if (key === 'lighten') out = await Native.adjustImage(base, 30, 4, 0, 10, 0);
+    else if (key === 'noshadow') out = await Native.autoEnhance(base, 1);
+    else out = await Native.applyFilter(base, key);
+    return {...pg, path: out, filter: key};
+  };
+  const applyReviewFilter = async (key: string) => {
+    if (!camPages.length || camBusy) return;
+    setReviewFilter(key);
+    setCamBusy(true);
+    try {
+      if (applyAllFilters) {
+        const next: CamPage[] = [];
+        for (const pg of camPages) next.push(await applyReviewFilterTo(pg, key));
+        setCamPages(next);
+        showToast(`طُبّق الفلتر على كل الصفحات (${next.length})`);
+      } else {
+        const updated = await applyReviewFilterTo(camPages[camSel], key);
+        setCamPages(prev => prev.map((pg, i) => i === camSel ? updated : pg));
+      }
+    } catch (e: any) { Alert.alert('تعذر تطبيق الفلتر', String(e?.message || e)); }
+    finally { setCamBusy(false); }
+  };
+  const rotateReviewPage = async () => {
+    const pg = camPages[camSel];
+    if (!pg || camBusy) return;
+    setCamBusy(true);
+    try {
+      const out: string = await Native.rotate(pg.path, 90);
+      setCamPages(prev => prev.map((x, i) => i === camSel
+        ? {...x, path: out, basePath: out, originalPath: out, corners: [], filter: 'original'} : x));
+      setReviewFilter('original');
+    } catch (e: any) { Alert.alert('تعذر التدوير', String(e?.message || e)); }
+    finally { setCamBusy(false); }
+  };
+  const deleteReviewPage = (idx: number) => {
+    const next = camPages.filter((_, i) => i !== idx);
+    setCamPages(next);
+    setCamSel(Math.max(0, Math.min(idx, next.length - 1)));
+    if (!next.length) { setScreen('home'); showToast('حُذفت كل الصفحات'); }
+  };
+  const moveReviewPage = (idx: number, delta: number) => {
+    const target = idx + delta;
+    if (target < 0 || target >= camPages.length) return;
+    const next = [...camPages];
+    const [item] = next.splice(idx, 1);
+    next.splice(target, 0, item);
+    setCamPages(next);
+    setCamSel(target);
+  };
+  const ocrReviewPage = async () => {
+    const pg = camPages[camSel];
+    if (!pg) return;
+    setBusy('جارٍ استخراج النص…');
+    try {
+      const text: string = await Native.ocr(pg.path, ocrLang);
+      setBusy('');
+      setOcrText(text?.trim() ? text : 'لم يُعثر على نص واضح في هذه الصفحة.');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر استخراج النص', String(e?.message || e)); }
+  };
+  const importToReview = async (kind: 'images' | 'pdf') => {
+    setShowAddSheet(false);
+    try {
+      const paths: string[] = kind === 'pdf' ? await Native.pickPdf() : await Native.pickImages();
+      if (!paths?.length) return;
+      setCamPages(prev => {
+        const next = [...prev, ...paths.map(path => ({path, originalPath: path, corners: [], basePath: path, filter: 'original'}))];
+        setCamSel(prev.length);
+        return next;
+      });
+      setScreen('review');
+    } catch (e: any) { Alert.alert('تعذر الاستيراد', String(e?.message || e)); }
+  };
+  const discardReview = () => {
+    Alert.alert('إلغاء المسح', 'سيتم تجاهل الصفحات التي لم تُحفظ بعد.', [
+      {text: 'رجوع', style: 'cancel'},
+      {text: 'تجاهل', style: 'destructive', onPress: () => {
+        setCamPages([]); setReviewAppendId(null); setReviewAfter(null); setScreen('home');
+      }},
+    ]);
+  };
+  const confirmReview = async () => {
+    if (!camPages.length || camBusy) return;
+    const title = reviewTitle.trim() || autoTitle();
+    const paths = camPages.map(pg => pg.path);
+    const anyFilter = camPages.some(pg => pg.filter && pg.filter !== 'original');
+    setCamBusy(true);
+    try {
+      let savedDoc: Doc;
+      if (reviewAppendId) {
+        const target = docs.find(d => d.id === reviewAppendId);
+        if (!target) throw new Error('المستند الأصلي غير موجود');
+        const finalPaths = !anyFilter && (reviewImported ? autoEnhance : autoEnhanceScanned)
+          ? await enhanceAll(paths) : paths;
+        const stored: string[] = await Native.storePages(target.id, finalPaths);
+        savedDoc = {...target, title, pages: [...target.pages, ...stored], updatedAt: Date.now()};
+        setDocs(prev => prev.map(d => d.id === target.id ? savedDoc : d));
+        showToast(`أُضيفت ${stored.length} صفحة إلى «${title}»`);
+      } else {
+        const finalPaths = !anyFilter && (reviewImported ? autoEnhance : autoEnhanceScanned)
+          ? await enhanceAll(paths) : paths;
+        const id = `doc_${Date.now()}`;
+        const stored: string[] = await Native.storePages(id, finalPaths);
+        savedDoc = {
+          id, title, folder: reviewFolder === 'الكل' ? 'شخصي' : reviewFolder,
+          createdAt: Date.now(), updatedAt: Date.now(), pages: stored, favorite: false,
+        };
+        setDocs(prev => [savedDoc, ...prev]);
+        showToast(`تم حفظ «${title}» (${stored.length} صفحة)`);
+      }
+      const after = reviewAfter;
+      setCamPages([]); setReviewAppendId(null); setReviewAfter(null);
+      setCurrentId(savedDoc.id); setPageIdx(0); setScreen('doc');
+      if (after === 'pdf') await exportPdf(savedDoc);
+      else if (after === 'word') await shareWordDoc(savedDoc);
+      else if (after === 'ocr') {
+        const text = await getOcrBundle(savedDoc);
+        setOcrText(text.trim() ? text : 'لم يُعثر على نص واضح.');
+      }
+    } catch (e: any) {
+      Alert.alert('تعذر الحفظ', String(e?.message || e));
+    } finally { setCamBusy(false); setBusy(''); }
+  };
+
+  /* ---------- أدوات المستندات (تحويل/تحرير/مرافق) ---------- */
+  const openExport = (doc: Doc, format: string, quality?: string) => {
+    setExportFormat(format);
+    setExportPageSize(defaultPageSize);
+    setExportQuality(quality || pdfQuality);
+    setExportDoc(doc);
+  };
+  const shareWordDoc = async (doc: Doc) => {
+    setBusy('جارٍ استخراج النص وإنشاء Word…');
+    try {
+      const text = await getOcrBundle(doc);
+      const file: string = await Native.createTextExport(doc.title, doc.title, text, 'docx', doc.pages, docxImages);
+      setBusy('');
+      await Native.shareFile(file, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء Word', String(e?.message || e)); }
+  };
+  const qualityNum = (q: string) => q === 'small' ? 62 : q === 'medium' ? 82 : 94;
+  const shareLongImage = async (doc: Doc, quality: string) => {
+    setBusy('جارٍ دمج الصفحات في صورة طويلة…');
+    try {
+      const combined: string = doc.pages.length === 1
+        ? doc.pages[0] : await Native.combineImages(doc.pages, 'vertical');
+      const file: string = await Native.exportImage(combined, 'jpg', qualityNum(quality), doc.title);
+      setBusy('');
+      await Native.shareFile(file, 'image/jpeg');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء الصورة الطويلة', String(e?.message || e)); }
+  };
+  const shareDocImages = async (doc: Doc, quality: string) => {
+    setBusy('جارٍ تجهيز الصور…');
+    try {
+      const files: string[] = await Native.exportImages(doc.pages, 'jpg', qualityNum(quality), doc.title);
+      setBusy('');
+      await Native.shareFiles(files, 'image/jpeg');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر تجهيز الصور', String(e?.message || e)); }
+  };
+  const shareSeparatePdfs = async (doc: Doc, quality: string) => {
+    setBusy('جارٍ إنشاء PDF منفصل لكل صفحة…');
+    try {
+      const files: string[] = [];
+      for (let i = 0; i < doc.pages.length; i++) {
+        files.push(await Native.makePdfOptions(
+          [doc.pages[i]], `${doc.title} - صفحة ${i + 1}`, defaultPageSize, quality, 'auto', 8, defaultWatermark));
+      }
+      setBusy('');
+      await Native.shareFiles(files, 'application/pdf');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء ملفات PDF', String(e?.message || e)); }
+  };
+  const sharePdfQuality = async (doc: Doc, quality: string) => {
+    setBusy(quality === 'small' ? 'جارٍ ضغط PDF…' : 'جارٍ إنشاء PDF…');
+    try {
+      const pdf: string = await Native.makePdfOptions(doc.pages, doc.title, defaultPageSize, quality, 'auto', 8, defaultWatermark);
+      setBusy('');
+      await Native.shareFile(pdf, 'application/pdf');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء PDF', String(e?.message || e)); }
+  };
+  const printDoc = async (doc: Doc) => {
+    setBusy('جارٍ تجهيز الطباعة…');
+    try {
+      const pdf: string = await Native.makePdfOptions(doc.pages, doc.title, defaultPageSize, pdfQuality, 'auto', 8, defaultWatermark);
+      setBusy('');
+      await Native.printPdf(pdf, `${doc.title}.pdf`);
+    } catch (e: any) { setBusy(''); Alert.alert('تعذرت الطباعة', String(e?.message || e)); }
+  };
+  const ocrWholeDoc = async (doc: Doc) => {
+    try {
+      const text = await getOcrBundle(doc);
+      setOcrText(text.trim() ? text : 'لم يُعثر على نص واضح في المستند.');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر استخراج النص', String(e?.message || e)); }
+  };
+  const pdfToImages = async () => {
+    try {
+      const paths: string[] = await Native.pickPdf();
+      if (!paths?.length) return;
+      setBusy('جارٍ تحويل صفحات PDF إلى صور…');
+      const files: string[] = await Native.exportImages(paths, 'jpg', 94, 'PDF-Images');
+      setBusy('');
+      await Native.shareFiles(files, 'image/jpeg');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر التحويل', String(e?.message || e)); }
+  };
+  const ocrFromImages = async () => {
+    try {
+      const paths: string[] = await Native.pickImages();
+      if (!paths?.length) return;
+      setBusy('جارٍ استخراج النص من الصور…');
+      const texts: string[] = await Native.ocrAll(paths, ocrLang);
+      setBusy('');
+      const joined = texts.map((tx, i) => paths.length > 1 ? `---\n${tx || ''}` : tx || '').join('\n');
+      setOcrText(joined.trim() ? joined : 'لم يُعثر على نص واضح في الصور.');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر استخراج النص', String(e?.message || e)); }
+  };
+  const qrFromImage = async () => {
+    try {
+      const paths: string[] = await Native.pickImages();
+      if (!paths?.length) return;
+      const result = await Native.decodeBarcodeImage(paths[0]);
+      if (result?.rawValue) setBarcodeResult(result);
+      else showToast('مش شايف كود واضح في الصورة دي');
+    } catch (e: any) { Alert.alert('تعذر قراءة الكود', String(e?.message || e)); }
+  };
+  const goEditTool = (doc: Doc, tool: 'signature' | 'watermark' | 'crop' | 'filter') => {
+    setCurrentId(doc.id); setPageIdx(0); setScreen('edit');
+    if (tool === 'signature') { setDrawTarget('doc'); setStrokes([]); setDrawMode('signature'); }
+    if (tool === 'watermark') { setDrawTarget('doc'); setWatermarkText(defaultWatermark); setShowWatermark(true); }
+    if (tool === 'crop') setTimeout(() => openCrop(doc.pages[0]), 60);
+    if (tool === 'filter') { setEnhancePreviewPath(null); setShowEnhance(true); setShowBefore(false); }
+  };
+  const runDocTool = (key: string, doc: Doc) => {
+    setPickerTool(null);
+    switch (key) {
+      case 'word': shareWordDoc(doc); break;
+      case 'pdf': sharePdfQuality(doc, pdfQuality); break;
+      case 'long': shareLongImage(doc, 'high'); break;
+      case 'images': shareDocImages(doc, 'high'); break;
+      case 'separate': shareSeparatePdfs(doc, pdfQuality); break;
+      case 'txt': openExport(doc, 'txt'); break;
+      case 'zip': openExport(doc, 'zip'); break;
+      case 'compress': sharePdfQuality(doc, 'small'); break;
+      case 'print': printDoc(doc); break;
+      case 'ocr': ocrWholeDoc(doc); break;
+      case 'sign': goEditTool(doc, 'signature'); break;
+      case 'watermark': goEditTool(doc, 'watermark'); break;
+      case 'crop': goEditTool(doc, 'crop'); break;
+      case 'filter': goEditTool(doc, 'filter'); break;
+      case 'extract': setExtractDoc(doc); setExtractSel([]); break;
+      case 'reorder': setReorderDocId(doc.id); break;
+      case 'rename': setRenameDoc(doc); setRenameText(doc.title); break;
+      case 'duplicate': duplicateDoc(doc); break;
+      case 'smartname': smartRename(doc); break;
+      case 'favorite': updateDoc(doc.id, {favorite: !doc.favorite}); showToast(doc.favorite ? 'أُزيل من المفضلة' : 'أُضيف للمفضلة'); break;
+      case 'gallery':
+        (async () => {
+          setBusy('جارٍ الحفظ في المعرض…');
+          try {
+            for (const pg of doc.pages) await Native.saveToGallery(pg);
+            showToast(`حُفظت ${doc.pages.length} صورة في المعرض`);
+          } catch (e: any) { Alert.alert('تعذر الحفظ', String(e?.message || e)); }
+          finally { setBusy(''); }
+        })();
+        break;
+      default: break;
+    }
+  };
+  const pickDocForTool = (key: string) => {
+    if (!docs.length) {
+      Alert.alert('لا توجد مستندات بعد', 'امسح أو استورد مستندًا أولًا، وبعدين استخدم الأداة عليه.',
+        [{text: 'مسح الآن', onPress: () => openCamera('document')}, {text: 'إلغاء', style: 'cancel'}]);
+      return;
+    }
+    setPickerTool(key);
+  };
+  const extractToDoc = async () => {
+    if (!extractDoc || !extractSel.length) { showToast('اختر صفحة على الأقل'); return; }
+    const doc = extractDoc;
+    const chosen = [...extractSel].sort((a, b) => a - b).map(i => doc.pages[i]);
+    setBusy('جارٍ استخراج الصفحات…');
+    try {
+      const id = `doc_${Date.now()}`;
+      const stored: string[] = await Native.storePages(id, chosen);
+      const out: Doc = {...doc, id, title: `${doc.title} - مستخرج`, pages: stored,
+        createdAt: Date.now(), updatedAt: Date.now()};
+      setDocs(prev => [out, ...prev]);
+      setExtractDoc(null);
+      setCurrentId(id); setPageIdx(0); setScreen('doc');
+      showToast(`استُخرجت ${stored.length} صفحة في مستند جديد`);
+    } catch (e: any) { Alert.alert('تعذر الاستخراج', String(e?.message || e)); }
+    finally { setBusy(''); }
+  };
+  const extractToPdf = async () => {
+    if (!extractDoc || !extractSel.length) { showToast('اختر صفحة على الأقل'); return; }
+    const doc = extractDoc;
+    const chosen = [...extractSel].sort((a, b) => a - b).map(i => doc.pages[i]);
+    setExtractDoc(null);
+    setBusy('جارٍ إنشاء PDF بالصفحات المختارة…');
+    try {
+      const pdf: string = await Native.makePdfOptions(chosen, `${doc.title} - مستخرج`,
+        defaultPageSize, pdfQuality, 'auto', 8, defaultWatermark);
+      setBusy('');
+      await Native.shareFile(pdf, 'application/pdf');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر إنشاء PDF', String(e?.message || e)); }
+  };
+
   /* ---------- shared bits ---------- */
   const s = styles(t);
   const Chip = ({label, active, onPress}: any) => (
@@ -1122,74 +1460,171 @@ export default function App() {
     </Pressable>
   );
 
-  const renderHome = () => (
+  const renderDocItem = (doc: Doc, forceList = false) => (grid && !forceList) ? (
+    <Pressable key={doc.id}
+      style={({pressed}) => [s.docCard, {flex: 0, width: (W - 40) / 2}, selectedIds.includes(doc.id) && {borderColor: t.primary, borderWidth: 2.5}, pressed && {transform: [{scale: 0.98}]}]}
+      onPress={() => { setCurrentId(doc.id); setPageIdx(0); setScreen('doc'); }}
+      onLongPress={() => setSelectedIds(prev => prev.includes(doc.id) ? prev.filter(id => id !== doc.id) : [...prev, doc.id])}>
+      <Image source={{uri: 'file://' + doc.pages[0]}} style={s.docThumb} resizeMode="cover" />
+      <View style={s.pageBadge}><Text style={s.pageBadgeText}>{doc.pages.length} صفحة</Text></View>
+      {doc.favorite ? (
+        <View style={s.favBadge}><Icon name="star" size={13} color="#FFB020" sw={2.4} /></View>
+      ) : null}
+      {selectedIds.includes(doc.id) ? (
+        <View style={[s.favBadge, {backgroundColor: t.primary}]}><Icon name="check" size={13} color="#fff" sw={3} /></View>
+      ) : null}
+      <Text style={s.docTitle} numberOfLines={1}>{doc.title}</Text>
+      <Text style={s.docMeta} numberOfLines={1}>{fmtDate(doc.updatedAt)} • {doc.folder}</Text>
+    </Pressable>
+  ) : (
+    <Pressable key={doc.id}
+      style={({pressed}) => [s.docRow, selectedIds.includes(doc.id) && {borderColor: t.primary, borderWidth: 2.5}, pressed && {opacity: 0.75}]}
+      onPress={() => { setCurrentId(doc.id); setPageIdx(0); setScreen('doc'); }}
+      onLongPress={() => setSelectedIds(prev => prev.includes(doc.id) ? prev.filter(id => id !== doc.id) : [...prev, doc.id])}>
+      <Image source={{uri: 'file://' + doc.pages[0]}} style={s.docRowThumb} resizeMode="cover" />
+      <View style={{flex: 1, minWidth: 0}}>
+        <Text style={s.docTitle} numberOfLines={1}>{doc.title}</Text>
+        <Text style={s.docMeta} numberOfLines={1}>{fmtDate(doc.updatedAt)} • {doc.pages.length} صفحة • {doc.folder}</Text>
+      </View>
+      {doc.favorite ? <Icon name="star" size={17} color="#FFB020" sw={2.3} /> : null}
+      <Pressable style={s.iconBtn} onPress={() => setSheetDoc(doc)}>
+        <Icon name="more" size={19} color={t.sub} />
+      </Pressable>
+    </Pressable>
+  );
+
+  const QUICK_TOOLS: {icon: string; label: string; color: string; action: () => void}[] = [
+    {icon: 'scan', label: 'مسح ذكي', color: '#0B9B7E', action: () => openCamera('document')},
+    {icon: 'file', label: 'PDF', color: '#E5484D', action: () => openCamera('document', undefined, false, {after: 'pdf'})},
+    {icon: 'image', label: 'استيراد صور', color: '#2563EB', action: () => doImport()},
+    {icon: 'folder', label: 'ملفات', color: '#F59E0B', action: () => doImportPdf()},
+    {icon: 'id', label: 'بطاقات', color: '#7C3AED', action: () => openCamera('id')},
+    {icon: 'text', label: 'استخراج نص', color: '#DB2777', action: () => openCamera('document', undefined, false, {after: 'ocr'})},
+    {icon: 'barcode', label: 'مسح QR', color: '#0891B2', action: () => openCamera('qr')},
+    {icon: 'grid', label: 'الكل', color: '#475569', action: () => setScreen('tools')},
+  ];
+
+  const renderHome = () => {
+    const recent = [...docs].sort((a, b) => b.updatedAt - a.updatedAt)
+      .filter(d => query.trim() === '' || d.title.includes(query.trim()))
+      .slice(0, query.trim() ? 30 : 6);
+    return (
+      <ScrollView style={{flex: 1}} contentContainerStyle={{paddingBottom: 150}} showsVerticalScrollIndicator={false}>
+        <View style={s.hero}>
+          <GradientBg from={t.header} to={t.primaryDark} />
+          <View style={s.headerRow}>
+            <View style={{flex: 1, minWidth: 0}}>
+              <Text style={s.heroGreeting}>أهلًا بك 👋</Text>
+              <Text style={s.heroTitle} numberOfLines={1}>Advanced Cam Scan</Text>
+              <Text style={s.heroSub} numberOfLines={1}>ماسحك الذكي — قص تلقائي وجودة بريميوم</Text>
+            </View>
+            <View style={s.heroLogo}>
+              <Icon name="scan" size={30} color="#fff" sw={2.2} />
+            </View>
+          </View>
+          <View style={s.searchBox}>
+            <Icon name="search" size={19} color={t.sub} />
+            <TextInput
+              value={query} onChangeText={setQuery}
+              placeholder="ابحث في مستنداتك…" placeholderTextColor={t.sub}
+              style={s.searchInput} returnKeyType="search" />
+            {query ? (
+              <Pressable onPress={() => setQuery('')} hitSlop={8}><Icon name="x" size={17} color={t.sub} /></Pressable>
+            ) : null}
+          </View>
+          <View style={s.statsRow}>
+            <View style={s.stat}><Text style={s.statNum}>{docs.length}</Text><Text style={s.statLbl}>مستند</Text></View>
+            <View style={s.statDivider} />
+            <View style={s.stat}><Text style={s.statNum}>{totalPages}</Text><Text style={s.statLbl}>صفحة</Text></View>
+            <View style={s.statDivider} />
+            <View style={s.stat}><Text style={s.statNum}>{docs.filter(d => d.favorite).length}</Text><Text style={s.statLbl}>مفضلة</Text></View>
+            <View style={s.statDivider} />
+            <View style={s.stat}><Text style={s.statNum}>{folders.length - 1}</Text><Text style={s.statLbl}>مجلد</Text></View>
+          </View>
+        </View>
+
+        <View style={s.sectionHead}>
+          <Text style={s.sectionTitle}>أدوات سريعة</Text>
+          <Pressable onPress={() => setScreen('tools')} hitSlop={8}>
+            <Text style={[s.sectionLink, {color: t.primaryDark}]}>كل الأدوات</Text>
+          </Pressable>
+        </View>
+        <View style={s.quickCard}>
+          {QUICK_TOOLS.map(tool => (
+            <Pressable key={tool.label} onPress={tool.action}
+              style={({pressed}) => [s.quickItem, pressed && {opacity: 0.65}]}>
+              <View style={[s.circleIcon, {backgroundColor: tool.color}]}>
+                <Icon name={tool.icon} size={24} color="#fff" sw={2} />
+              </View>
+              <Text style={s.quickLabel} numberOfLines={2}>{tool.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <View style={s.sectionHead}>
+          <Text style={s.sectionTitle}>{query.trim() ? `نتائج البحث (${recent.length})` : 'أحدث المستندات'}</Text>
+          <Pressable onPress={() => setScreen('documents')} hitSlop={8}>
+            <Text style={[s.sectionLink, {color: t.primaryDark}]}>عرض الكل</Text>
+          </Pressable>
+        </View>
+        <View style={{paddingHorizontal: 14}}>
+          {recent.length === 0 ? (
+            <View style={s.empty}>
+              <Svg width={118} height={118} viewBox="0 0 150 150">
+                <Rect x="38" y="22" width="74" height="104" rx="10" fill={t.soft} />
+                <Rect x="50" y="42" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.55} />
+                <Rect x="50" y="58" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.35} />
+                <Rect x="50" y="74" width="34" height="7" rx="3.5" fill={t.primary} opacity={0.35} />
+                <Path d="M28 44V34a6 6 0 0 1 6-6h10M106 28h10a6 6 0 0 1 6 6v10M122 104v10a6 6 0 0 1-6 6h-10M44 120H34a6 6 0 0 1-6-6v-10" stroke={t.primary} strokeWidth={5} fill="none" strokeLinecap="round" />
+                <Path d="M24 74h102" stroke={t.primary} strokeWidth={3} strokeLinecap="round" opacity={0.7} />
+              </Svg>
+              <Text style={s.emptyTitle}>{query.trim() ? 'لا نتائج مطابقة' : 'لا توجد مستندات بعد'}</Text>
+              <Text style={s.emptySub}>اضغط زر المسح، وسيتعرف التطبيق على حواف المستند ويقصه ويحسّنه تلقائيًا.</Text>
+              <Pressable style={s.primaryBtn} onPress={() => openCamera('document')}>
+                <Icon name="scan" size={20} color="#fff" />
+                <Text style={s.primaryBtnText}>امسح أول مستند</Text>
+              </Pressable>
+            </View>
+          ) : recent.map(doc => renderDocItem(doc, true))}
+        </View>
+      </ScrollView>
+    );
+  };
+
+  const renderDocuments = () => (
     <View style={{flex: 1}}>
-      <View style={s.hero}>
-        <GradientBg from={t.header} to={t.primaryDark} />
-        <View style={s.headerRow}>
-          <View style={{flex: 1}}>
-            <Text style={s.heroGreeting}>أهلًا بك 👋</Text>
-            <Text style={s.heroTitle}>Advanced Cam Scan</Text>
-            <Text style={s.heroSub}>ماسحك الذكي — قص تلقائي وجودة بريميوم</Text>
-          </View>
-          <View style={s.heroLogo}>
-            <Icon name="scan" size={30} color="#fff" sw={2.2} />
-          </View>
-        </View>
-        <View style={s.statsRow}>
-          <View style={s.stat}><Text style={s.statNum}>{docs.length}</Text><Text style={s.statLbl}>مستند</Text></View>
-          <View style={s.statDivider} />
-          <View style={s.stat}><Text style={s.statNum}>{totalPages}</Text><Text style={s.statLbl}>صفحة</Text></View>
-          <View style={s.statDivider} />
-          <View style={s.stat}><Text style={s.statNum}>{docs.filter(d => d.favorite).length}</Text><Text style={s.statLbl}>مفضلة</Text></View>
-          <View style={s.statDivider} />
-          <View style={s.stat}><Text style={s.statNum}>{folders.length - 1}</Text><Text style={s.statLbl}>مجلد</Text></View>
-        </View>
-        <View style={s.searchBox}>
+      <View style={{paddingHorizontal: 16, paddingTop: 18}}>
+        <Text style={s.screenTitle}>المستندات</Text>
+        <Text style={s.screenSub}>مكتبتك المحلية — {docs.length} مستند • {totalPages} صفحة</Text>
+        <View style={[s.searchBox, {marginTop: 4, shadowOpacity: 0.06}]}>
           <Icon name="search" size={19} color={t.sub} />
           <TextInput
             value={query} onChangeText={setQuery}
-            placeholder="ابحث في مستنداتك…" placeholderTextColor={t.sub}
+            placeholder="ابحث بالعنوان…" placeholderTextColor={t.sub}
             style={s.searchInput} returnKeyType="search" />
           {query ? (
-            <Pressable onPress={() => setQuery('')}><Icon name="x" size={17} color={t.sub} /></Pressable>
+            <Pressable onPress={() => setQuery('')} hitSlop={8}><Icon name="x" size={17} color={t.sub} /></Pressable>
           ) : null}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{marginHorizontal: -18}} contentContainerStyle={{gap: 9, paddingTop: 14, paddingHorizontal: 18}}>
-          {[
-            ['scan', 'مستند', () => openCamera('document')],
-            ['id', 'بطاقة هوية', () => openCamera('id')],
-            ['passport', 'جواز سفر', () => openCamera('passport')],
-            ['book', 'كتاب', () => openCamera('book')],
-            ['barcode', 'QR وباركود', () => openCamera('qr')],
-            ['image', 'استيراد صور', () => doImport()],
-            ['file', 'استيراد PDF', () => doImportPdf()],
-          ].map(([icon, label, action]: any) => (
-            <Pressable key={label} onPress={action} style={({pressed}) => ({
-              flexDirection: 'row', alignItems: 'center', gap: 7,
-              backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 999,
-              borderWidth: 1, borderColor: 'rgba(255,255,255,0.35)',
-              paddingHorizontal: 14, paddingVertical: 10, opacity: pressed ? 0.75 : 1,
-            })}>
-              <Icon name={icon} size={18} color="#fff" />
-              <Text style={{color: '#fff', fontWeight: '800', fontSize: 13}}>{label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
       </View>
-
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsBar} contentContainerStyle={s.chipsContent}>
         {folders.map(f => (
-          <Chip key={f} label={f} active={folder === f} onPress={() => setFolder(f)} />
+          <Chip key={f} label={f} active={folder === f && !favOnly} onPress={() => { setFolder(f); setFavOnly(false); }} />
         ))}
+        <Chip label="★ المفضلة" active={favOnly} onPress={() => setFavOnly(v => !v)} />
+        <Chip label="إدارة المجلدات" active={false} onPress={() => setScreen('folders')} />
       </ScrollView>
-
       <View style={s.toolbar}>
-        <Text style={s.toolbarTitle}>{folder === 'الكل' ? 'كل المستندات' : folder} ({visible.length})</Text>
+        <Text style={s.toolbarTitle}>{favOnly ? 'المفضلة' : folder === 'الكل' ? 'كل المستندات' : folder} ({visible.length})</Text>
         <View style={{flexDirection: 'row', gap: 8}}>
           {selectedIds.length > 1 ? (
             <Pressable style={[s.iconBtn, {width: 'auto', paddingHorizontal: 12, backgroundColor: t.primary}]} onPress={mergeSelected}>
               <Text style={{color: '#fff', fontWeight: '900', fontSize: 12.5}}>دمج ({selectedIds.length})</Text>
+            </Pressable>
+          ) : null}
+          {selectedIds.length ? (
+            <Pressable style={[s.iconBtn, {width: 'auto', paddingHorizontal: 10}]} onPress={() => setSelectedIds([])}>
+              <Text style={{color: t.text, fontWeight: '800', fontSize: 12.5}}>إلغاء التحديد</Text>
             </Pressable>
           ) : null}
           <Pressable style={s.iconBtn} onPress={() => { setSortNew(v => !v); showToast(sortNew ? 'الفرز: بالاسم' : 'الفرز: الأحدث'); }}>
@@ -1200,63 +1635,78 @@ export default function App() {
           </Pressable>
         </View>
       </View>
-
-      {visible.length === 0 ? (
-        <View style={s.empty}>
-          <Svg width={118} height={118} viewBox="0 0 150 150">
-            <Rect x="38" y="22" width="74" height="104" rx="10" fill={t.soft} />
-            <Rect x="50" y="42" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.55} />
-            <Rect x="50" y="58" width="50" height="7" rx="3.5" fill={t.primary} opacity={0.35} />
-            <Rect x="50" y="74" width="34" height="7" rx="3.5" fill={t.primary} opacity={0.35} />
-            <Path d="M28 44V34a6 6 0 0 1 6-6h10M106 28h10a6 6 0 0 1 6 6v10M122 104v10a6 6 0 0 1-6 6h-10M44 120H34a6 6 0 0 1-6-6v-10" stroke={t.primary} strokeWidth={5} fill="none" strokeLinecap="round" />
-            <Path d="M24 74h102" stroke={t.primary} strokeWidth={3} strokeLinecap="round" opacity={0.7} />
-          </Svg>
-          <Text style={s.emptyTitle}>لا توجد مستندات بعد</Text>
-          <Text style={s.emptySub}>اضغط زر المسح، وسيتعرف التطبيق على حواف المستند ويقصه ويحسّنه تلقائيًا.</Text>
-          <Pressable style={s.primaryBtn} onPress={() => openCamera('document')}>
-            <Icon name="scan" size={20} color="#fff" />
-            <Text style={s.primaryBtnText}>امسح أول مستند</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <FlatList
-          key={grid ? 'grid' : 'list'}
-          data={visible}
-          numColumns={grid ? 2 : 1}
-          keyExtractor={d => d.id}
-          contentContainerStyle={{padding: 14, paddingBottom: 130}}
-          columnWrapperStyle={grid ? {gap: 12} : undefined}
-          renderItem={({item: doc}) => grid ? (
-            <Pressable
-              style={({pressed}) => [s.docCard, selectedIds.includes(doc.id) && {borderColor: t.primary, borderWidth: 2.5}, pressed && {transform: [{scale: 0.98}]}]}
-              onPress={() => { setCurrentId(doc.id); setPageIdx(0); setScreen('doc'); }}
-              onLongPress={() => setSelectedIds(prev => prev.includes(doc.id) ? prev.filter(id => id !== doc.id) : [...prev, doc.id])}>
-              <Image source={{uri: 'file://' + doc.pages[0]}} style={s.docThumb} resizeMode="cover" />
-              <View style={s.pageBadge}><Text style={s.pageBadgeText}>{doc.pages.length} صفحة</Text></View>
-              {doc.favorite ? (
-                <View style={s.favBadge}><Icon name="star" size={13} color="#FFB020" sw={2.4} /></View>
-              ) : null}
-              <Text style={s.docTitle} numberOfLines={1}>{doc.title}</Text>
-              <Text style={s.docMeta}>{fmtDate(doc.updatedAt)} • {doc.folder}</Text>
+      {selectedIds.length ? (
+        <Text style={{color: t.sub, fontSize: 12.5, paddingHorizontal: 16, paddingBottom: 6, textAlign: 'right'}}>
+          محدد {selectedIds.length} — اضغط مطولًا على مستندات أخرى لإضافتها، ثم «دمج».
+        </Text>
+      ) : null}
+      <FlatList
+        style={{flex: 1}}
+        key={grid ? 'grid' : 'list'}
+        data={visible}
+        numColumns={grid ? 2 : 1}
+        keyExtractor={d => d.id}
+        contentContainerStyle={{padding: 14, paddingBottom: 150, flexGrow: 1}}
+        columnWrapperStyle={grid ? {gap: 12} : undefined}
+        ListEmptyComponent={(
+          <View style={s.empty}>
+            <Icon name="folder" size={64} color={t.sub} sw={1.4} />
+            <Text style={s.emptyTitle}>لا توجد مستندات هنا</Text>
+            <Text style={s.emptySub}>امسح مستندًا جديدًا أو استورد صورًا وستظهر هنا.</Text>
+            <Pressable style={s.primaryBtn} onPress={() => openCamera('document')}>
+              <Icon name="scan" size={20} color="#fff" />
+              <Text style={s.primaryBtnText}>مسح جديد</Text>
             </Pressable>
-          ) : (
-            <Pressable
-              style={({pressed}) => [s.docRow, selectedIds.includes(doc.id) && {borderColor: t.primary, borderWidth: 2.5}, pressed && {opacity: 0.75}]}
-              onPress={() => { setCurrentId(doc.id); setPageIdx(0); setScreen('doc'); }}
-              onLongPress={() => setSelectedIds(prev => prev.includes(doc.id) ? prev.filter(id => id !== doc.id) : [...prev, doc.id])}>
-              <Image source={{uri: 'file://' + doc.pages[0]}} style={s.docRowThumb} resizeMode="cover" />
-              <View style={{flex: 1}}>
-                <Text style={s.docTitle} numberOfLines={1}>{doc.title}</Text>
-                <Text style={s.docMeta}>{fmtDate(doc.updatedAt)} • {doc.pages.length} صفحة • {doc.folder}</Text>
-              </View>
-              <Pressable style={s.iconBtn} onPress={() => setSheetDoc(doc)}>
-                <Icon name="more" size={19} color={t.sub} />
-              </Pressable>
-            </Pressable>
-          )}
-        />
-      )}
+          </View>
+        )}
+        renderItem={({item: doc}) => renderDocItem(doc)}
+      />
     </View>
+  );
+
+  const renderAccount = () => (
+    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 150}} showsVerticalScrollIndicator={false}>
+      <View style={s.screenHero}>
+        <GradientBg from={t.header} to={t.primaryDark} />
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: 14}}>
+          <View style={{width: 62, height: 62, borderRadius: 31, backgroundColor: 'rgba(255,255,255,0.18)',
+            borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.45)', alignItems: 'center', justifyContent: 'center'}}>
+            <Icon name="user" size={32} color="#fff" />
+          </View>
+          <View style={{flex: 1, minWidth: 0}}>
+            <Text style={[s.screenHeroTitle, {fontSize: 21}]} numberOfLines={1}>IBHAMADA</Text>
+            <Text style={s.screenHeroSub} numberOfLines={1}>Advanced Cam Scan • الإصدار {APP_VERSION} • محلي بدون حساب</Text>
+          </View>
+        </View>
+        <View style={[s.statsRow, {marginTop: 16}]}>
+          <View style={s.stat}><Text style={s.statNum}>{docs.length}</Text><Text style={s.statLbl}>مستند</Text></View>
+          <View style={s.statDivider} />
+          <View style={s.stat}><Text style={s.statNum}>{totalPages}</Text><Text style={s.statLbl}>صفحة</Text></View>
+          <View style={s.statDivider} />
+          <View style={s.stat}><Text style={s.statNum}>{folders.length - 1}</Text><Text style={s.statLbl}>مجلد</Text></View>
+        </View>
+      </View>
+      {[
+        ['settings', 'الإعدادات', 'الثيمات، OCR، التصدير، قفل التطبيق', () => setScreen('settings')],
+        ['folder', 'المجلدات', 'تنظيم المستندات وإنشاء مجلدات', () => setScreen('folders')],
+        ['star', 'المفضلة', `${docs.filter(d => d.favorite).length} مستند مفضل`, () => { setFavOnly(true); setScreen('documents'); }],
+        ['refresh', 'التحقق من التحديثات', `الإصدار الحالي ${APP_VERSION}`, () => checkForUpdates(true)],
+        ['info', 'حول التطبيق', 'Advanced Cam Scan • IBHAMADA', () => setScreen('about')],
+        ['shield', 'الخصوصية', 'كل ملفاتك على جهازك فقط', () => setScreen('about')],
+      ].map(([icon, title, sub2, action]: any) => (
+        <Pressable key={title} style={s.folderRow} onPress={action}>
+          <View style={[s.toolIcon, {backgroundColor: t.soft}]}>
+            <Icon name={icon} size={22} color={t.primaryDark} />
+          </View>
+          <View style={{flex: 1, minWidth: 0}}>
+            <Text style={s.folderName} numberOfLines={1}>{title}</Text>
+            <Text style={s.docMeta} numberOfLines={1}>{sub2}</Text>
+          </View>
+          <Icon name="back" size={18} color={t.sub} />
+        </Pressable>
+      ))}
+      <SettingRow icon="moon" title="الوضع الليلي" sub="منفصل عن لون الثيم" value={darkMode} onToggle={toggleDark} />
+    </ScrollView>
   );
 
   const renderFolders = () => (
@@ -1482,35 +1932,107 @@ export default function App() {
     </ScrollView>
   );
 
+  const TOOL_TABS: {key: string; label: string}[] = [
+    {key: 'scan', label: 'مسح'},
+    {key: 'import', label: 'استيراد'},
+    {key: 'convert', label: 'تحويل'},
+    {key: 'edit', label: 'تحرير'},
+    {key: 'util', label: 'مرافق'},
+  ];
+  type ToolDef = {icon: string; label: string; color: string; action: () => void};
+  const TOOLS_BY_TAB: Record<string, ToolDef[]> = {
+    scan: [
+      {icon: 'scan', label: 'مسح ذكي', color: '#0B9B7E', action: () => openCamera('document')},
+      {icon: 'layers', label: 'مسح متتابع', color: '#2563EB', action: () => openCamera('document', undefined, true)},
+      {icon: 'id', label: 'بطاقات هوية', color: '#7C3AED', action: () => openCamera('id')},
+      {icon: 'passport', label: 'جواز سفر', color: '#DB2777', action: () => openCamera('passport')},
+      {icon: 'book', label: 'مسح كتاب', color: '#EA580C', action: () => openCamera('book')},
+      {icon: 'board', label: 'شرائح / سبورة', color: '#0891B2', action: () => openCamera('document', undefined, false, {preset: 'slides'})},
+      {icon: 'clock', label: 'طابع زمني', color: '#B8860B', action: () => openCamera('document', undefined, false, {preset: 'timestamp'})},
+      {icon: 'text', label: 'استخراج نص', color: '#16A34A', action: () => openCamera('document', undefined, false, {after: 'ocr'})},
+      {icon: 'file', label: 'مسح إلى PDF', color: '#E5484D', action: () => openCamera('document', undefined, false, {after: 'pdf'})},
+      {icon: 'word', label: 'مسح إلى Word', color: '#1D4ED8', action: () => openCamera('document', undefined, false, {after: 'word'})},
+      {icon: 'barcode', label: 'مسح كود QR', color: '#475569', action: () => openCamera('qr')},
+      {icon: 'wand', label: 'ماسح ML Kit', color: '#0F766E', action: () => setScanSheet(true)},
+    ],
+    import: [
+      {icon: 'image', label: 'استيراد صور', color: '#2563EB', action: () => doImport()},
+      {icon: 'file', label: 'استيراد PDF', color: '#E5484D', action: () => doImportPdf()},
+      {icon: 'id', label: 'بطاقة من صور', color: '#7C3AED', action: () => doImportMode('id')},
+      {icon: 'book', label: 'كتاب من صور', color: '#EA580C', action: () => doImportMode('book')},
+      {icon: 'passport', label: 'جواز من صورة', color: '#DB2777', action: () => doImportMode('passport')},
+      {icon: 'text', label: 'نص من صورة', color: '#16A34A', action: () => ocrFromImages()},
+      {icon: 'barcode', label: 'QR من صورة', color: '#0891B2', action: () => qrFromImage()},
+    ],
+    convert: [
+      {icon: 'word', label: 'إلى Word', color: '#1D4ED8', action: () => pickDocForTool('word')},
+      {icon: 'file', label: 'إلى PDF', color: '#E5484D', action: () => pickDocForTool('pdf')},
+      {icon: 'image', label: 'PDF إلى صور', color: '#2563EB', action: () => pdfToImages()},
+      {icon: 'long', label: 'صورة طويلة', color: '#7C3AED', action: () => pickDocForTool('long')},
+      {icon: 'image', label: 'صور منفصلة', color: '#0891B2', action: () => pickDocForTool('images')},
+      {icon: 'layers', label: 'PDF منفصلة', color: '#DB2777', action: () => pickDocForTool('separate')},
+      {icon: 'text', label: 'إلى TXT', color: '#16A34A', action: () => pickDocForTool('txt')},
+      {icon: 'archive', label: 'ZIP شامل', color: '#B8860B', action: () => pickDocForTool('zip')},
+    ],
+    edit: [
+      {icon: 'signature', label: 'توقيع', color: '#1D4ED8', action: () => pickDocForTool('sign')},
+      {icon: 'layers', label: 'علامة مائية', color: '#7C3AED', action: () => pickDocForTool('watermark')},
+      {icon: 'merge', label: 'دمج مستندات', color: '#0B9B7E', action: () => {
+        if (docs.length < 2) { showToast('محتاج مستندين على الأقل للدمج'); return; }
+        setMergePicker(true);
+      }},
+      {icon: 'extract', label: 'استخراج صفحات', color: '#EA580C', action: () => pickDocForTool('extract')},
+      {icon: 'reorder', label: 'إعادة ترتيب', color: '#0891B2', action: () => pickDocForTool('reorder')},
+      {icon: 'compress', label: 'ضغط PDF', color: '#E5484D', action: () => pickDocForTool('compress')},
+      {icon: 'print', label: 'طباعة', color: '#475569', action: () => pickDocForTool('print')},
+      {icon: 'wand', label: 'فلاتر وتحسين', color: '#DB2777', action: () => pickDocForTool('filter')},
+      {icon: 'crop', label: 'قص الزوايا', color: '#16A34A', action: () => pickDocForTool('crop')},
+      {icon: 'edit', label: 'إعادة تسمية', color: '#B8860B', action: () => pickDocForTool('rename')},
+    ],
+    util: [
+      {icon: 'barcode', label: 'مسح كود QR', color: '#0891B2', action: () => openCamera('qr')},
+      {icon: 'text', label: 'استخراج نص', color: '#16A34A', action: () => pickDocForTool('ocr')},
+      {icon: 'wand', label: 'تسمية ذكية', color: '#7C3AED', action: () => pickDocForTool('smartname')},
+      {icon: 'image', label: 'حفظ بالمعرض', color: '#2563EB', action: () => pickDocForTool('gallery')},
+      {icon: 'copy', label: 'نسخ مستند', color: '#EA580C', action: () => pickDocForTool('duplicate')},
+      {icon: 'star', label: 'مفضلة', color: '#F59E0B', action: () => pickDocForTool('favorite')},
+      {icon: 'folder', label: 'المجلدات', color: '#0B9B7E', action: () => setScreen('folders')},
+      {icon: 'lock', label: 'قفل التطبيق', color: '#475569', action: () => setScreen('settings')},
+      {icon: 'refresh', label: 'التحديثات', color: '#DB2777', action: () => checkForUpdates(true)},
+    ],
+  };
+
   const renderTools = () => (
-    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
-      <View style={s.screenHero}>
-        <GradientBg from={t.header} to={t.primaryDark} />
-        <Text style={s.screenHeroTitle}>أدوات ذكية</Text>
-        <Text style={s.screenHeroSub}>اختر نوع المسح أو الاستيراد</Text>
+    <View style={{flex: 1}}>
+      <View style={{paddingHorizontal: 16, paddingTop: 18}}>
+        <Text style={s.screenTitle}>الأدوات</Text>
+        <Text style={s.screenSub}>كل الأدوات تعمل محليًا على جهازك بدون حساب</Text>
       </View>
-      {[
-        ['scan', 'مسح مستند ذكي', 'كاميرا داخل التطبيق وقص تلقائي', () => openCamera('document')],
-        ['layers', 'Batch Scan متتابع', 'أوبشن Batch داخل كاميرا المسح العادي', () => openCamera('document', undefined, true)],
-        ['id', 'بطاقة هوية', 'إرشاد وجه ثم ظهر، ومعاينة قبل الحفظ', () => openCamera('id')],
-        ['passport', 'جواز سفر', 'قص بمقاس صفحة جواز 125×88 مم', () => openCamera('passport')],
-        ['book', 'مسح كتاب', 'تقسيم الصفحتين المتقابلتين تلقائيًا', () => openCamera('book')],
-        ['barcode', 'QR وباركود', 'قراءة فورية مع نسخ ومشاركة', () => openCamera('qr')],
-        ['image', 'استيراد صور', 'تحسين ذكي للصور من المعرض', () => doImport()],
-        ['file', 'استيراد PDF', 'تحويل صفحات PDF إلى مستند قابل للتحرير', () => doImportPdf()],
-      ].map(([icon, title, sub, action]: any) => (
-        <Pressable key={title} style={s.folderRow} onPress={action}>
-          <View style={[s.toolIcon, {backgroundColor: t.soft}]}>
-            <Icon name={icon} size={22} color={t.primaryDark} />
-          </View>
-          <View style={{flex: 1}}>
-            <Text style={s.folderName}>{title}</Text>
-            <Text style={s.docMeta}>{sub}</Text>
-          </View>
-          <Icon name="back" size={18} color={t.sub} />
-        </Pressable>
-      ))}
-    </ScrollView>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsBar} contentContainerStyle={s.chipsContent}>
+        {TOOL_TABS.map(tab => (
+          <Chip key={tab.key} label={tab.label} active={toolTab === tab.key} onPress={() => setToolTab(tab.key)} />
+        ))}
+      </ScrollView>
+      <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 14, paddingBottom: 150}} showsVerticalScrollIndicator={false}>
+        <View style={s.toolGridCard}>
+          {(TOOLS_BY_TAB[toolTab] || []).map(tool => (
+            <Pressable key={tool.label} onPress={tool.action}
+              style={({pressed}) => [s.toolGridItem, pressed && {opacity: 0.65}]}>
+              <View style={[s.circleIcon, {backgroundColor: tool.color}]}>
+                <Icon name={tool.icon} size={25} color="#fff" sw={1.9} />
+              </View>
+              <Text style={s.toolGridLabel} numberOfLines={2}>{tool.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={[s.infoCard, {marginTop: 14}]}>
+          <Text style={s.infoTitle}>ملحوظة</Text>
+          <Text style={s.infoText}>
+            أدوات التحويل والتحرير تطلب اختيار المستند أولًا. استخراج النص يدعم العربية والإنجليزية على الجهاز.
+          </Text>
+        </View>
+      </ScrollView>
+    </View>
   );
 
 
@@ -1530,19 +2052,41 @@ export default function App() {
   const renderDoc = () => {
     if (!current) return null;
     const doc = current;
+    const primaryActions: {icon: string; label: string; color: string; action: () => void}[] = [
+      {icon: 'plus', label: 'إضافة', color: '#0B9B7E', action: () => openCamera('document', doc)},
+      {icon: 'edit', label: 'تحرير', color: '#2563EB', action: () => { setPageIdx(0); setScreen('edit'); }},
+      {icon: 'share', label: 'مشاركة', color: '#E5484D', action: () => { setShareQuality(pdfQuality); setShareDoc(doc); }},
+      {icon: 'word', label: 'إلى Word', color: '#1D4ED8', action: () => shareWordDoc(doc)},
+      {icon: 'signature', label: 'توقيع', color: '#7C3AED', action: () => goEditTool(doc, 'signature')},
+    ];
     return (
       <View style={{flex: 1}}>
         <View style={s.subHeader}>
-          <Pressable style={s.iconBtn} onPress={() => setScreen('home')}>
+          <Pressable style={s.iconBtn} onPress={() => setScreen('documents')}>
             <Icon name="back" size={20} color={t.text} />
           </Pressable>
-          <View style={{flex: 1}}>
+          <View style={{flex: 1, minWidth: 0}}>
             <Text style={s.subHeaderTitle} numberOfLines={1}>{doc.title}</Text>
-            <Text style={s.docMeta}>{doc.pages.length} صفحة • {fmtDate(doc.updatedAt)}</Text>
+            <Text style={s.docMeta} numberOfLines={1}>{doc.pages.length} صفحة • {fmtDate(doc.updatedAt)} • {doc.folder}</Text>
           </View>
+          <Pressable style={s.iconBtn} onPress={() => { setRenameDoc(doc); setRenameText(doc.title); }}>
+            <Icon name="edit" size={19} color={t.text} />
+          </Pressable>
           <Pressable style={s.iconBtn} onPress={() => updateDoc(doc.id, {favorite: !doc.favorite})}>
             <Icon name="star" size={20} color={doc.favorite ? '#FFB020' : t.sub} />
           </Pressable>
+        </View>
+
+        <View style={s.docPrimaryBar}>
+          {primaryActions.map(a => (
+            <Pressable key={a.label} onPress={a.action}
+              style={({pressed}) => [s.docPrimaryItem, pressed && {opacity: 0.65}]}>
+              <View style={[s.circleIconSmall, {backgroundColor: a.color}]}>
+                <Icon name={a.icon} size={21} color="#fff" sw={2} />
+              </View>
+              <Text style={s.docPrimaryLabel} numberOfLines={1}>{a.label}</Text>
+            </Pressable>
+          ))}
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chipsBar} contentContainerStyle={s.chipsContent}>
@@ -1553,10 +2097,11 @@ export default function App() {
         </ScrollView>
 
         <FlatList
+          style={{flex: 1}}
           data={doc.pages}
           numColumns={2}
-          keyExtractor={(p, i) => p + i}
-          contentContainerStyle={{padding: 14, paddingBottom: 24}}
+          keyExtractor={(pg, i) => pg + i}
+          contentContainerStyle={{padding: 14, paddingBottom: 18}}
           columnWrapperStyle={{gap: 12}}
           renderItem={({item, index}) => (
             <Pressable
@@ -1572,23 +2117,31 @@ export default function App() {
               </View>
             </Pressable>
           )}
+          ListFooterComponent={(
+            <Pressable onPress={() => openCamera('document', doc)}
+              style={{borderWidth: 1.5, borderColor: t.primary, borderStyle: 'dashed', borderRadius: 20,
+                paddingVertical: 18, alignItems: 'center', gap: 6, marginTop: 2}}>
+              <Icon name="plus" size={24} color={t.primaryDark} />
+              <Text style={{color: t.primaryDark, fontWeight: '900'}}>إضافة صفحة</Text>
+            </Pressable>
+          )}
         />
 
-        <View style={s.docActions}>
-          <ToolBtn icon="edit" label="تحرير" onPress={() => { setPageIdx(0); setScreen('edit'); }} />
-          <ToolBtn icon="download" label="تصدير" onPress={() => {
-            setExportPageSize(defaultPageSize); setExportQuality(pdfQuality); setExportDoc(doc);
-          }} />
-          <ToolBtn icon="share" label="مشاركة" onPress={() => exportPdf(doc)} />
-          <ToolBtn icon="text" label="OCR" onPress={() => { setPageIdx(0); setScreen('edit'); }} />
-          <ToolBtn icon="scan" label="إضافة صفحة" onPress={() => openCamera('document', doc)} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.docActionsScroll}
+          contentContainerStyle={s.docActionsRow}>
+          <ToolBtn icon="download" label="تصدير" onPress={() => openExport(doc, 'pdf')} />
+          <ToolBtn icon="text" label="استخراج نص" onPress={() => ocrWholeDoc(doc)} />
           <ToolBtn icon="image" label="استيراد" onPress={() => doImport(doc)} />
+          <ToolBtn icon="extract" label="استخراج صفحات" onPress={() => { setExtractDoc(doc); setExtractSel([]); }} />
+          <ToolBtn icon="reorder" label="إعادة ترتيب" onPress={() => setReorderDocId(doc.id)} />
+          <ToolBtn icon="layers" label="علامة مائية" onPress={() => goEditTool(doc, 'watermark')} />
+          <ToolBtn icon="compress" label="ضغط" onPress={() => sharePdfQuality(doc, 'small')} />
+          <ToolBtn icon="print" label="طباعة" onPress={() => printDoc(doc)} />
           <ToolBtn icon="wand" label="تسمية ذكية" onPress={() => smartRename(doc)} />
           <ToolBtn icon="copy" label="نسخ المستند" onPress={() => duplicateDoc(doc)} />
           <ToolBtn icon="split" label="تقسيم هنا" onPress={() => splitDocAt(doc, Math.ceil(doc.pages.length / 2))} />
-          <ToolBtn icon="edit" label="إعادة تسمية" onPress={() => { setRenameDoc(doc); setRenameText(doc.title); }} />
           <ToolBtn icon="trash" label="حذف" danger onPress={() => deleteDoc(doc)} />
-        </View>
+        </ScrollView>
       </View>
     );
   };
@@ -1613,11 +2166,12 @@ export default function App() {
     Native.deleteFile(replaced).catch(() => {});
     showToast('تم التراجع');
   };
-  const openCrop = async () => {
+  const openCrop = async (pathOverride?: string) => {
     setShowCrop(true);
-    if (!current) return;
+    const target = pathOverride || current?.pages[pageIdx];
+    if (!target) return;
     try {
-      const r = await Native.detectCorners(current.pages[pageIdx]);
+      const r = await Native.detectCorners(target);
       const c = r?.corners;
       if (Array.isArray(c) && c.length === 8) {
         setCorners([[c[0],c[1]],[c[2],c[3]],[c[4],c[5]],[c[6],c[7]]]);
@@ -1702,7 +2256,8 @@ export default function App() {
           ))}
         </ScrollView>
 
-        <View style={s.docActions}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.docActionsScroll}
+          contentContainerStyle={s.docActionsRow}>
           <ToolBtn icon="rotateR" label="تدوير" onPress={() => rotate(90)} />
           <ToolBtn icon="rotateL" label="عكس" onPress={() => rotate(-90)} />
           <ToolBtn icon="text" label="استخراج نص" onPress={runOcr} />
@@ -1712,16 +2267,16 @@ export default function App() {
           }} />
           <ToolBtn icon="share" label="مشاركة JPG" onPress={() => Native.shareFile(path, 'image/jpeg').catch(() => {})} />
           <ToolBtn icon="sliders" label="ضبط احترافي" onPress={() => setShowAdjust(true)} />
-          <ToolBtn icon="crop" label="قص الزوايا" onPress={openCrop} />
+          <ToolBtn icon="crop" label="قص الزوايا" onPress={() => openCrop()} />
           <ToolBtn icon="wand" label="تحسين بريميوم" onPress={() => { setShowEnhance(true); setShowBefore(false); refreshEnhancePreview(enhanceMode, enhanceStrength); }} />
           <ToolBtn icon="rotateL" label="تراجع" onPress={undoLastEdit} />
           <ToolBtn icon="flip" label="قلب أفقي" onPress={async () => {
             const out: string = await Native.transformImage(path, 0, true, false, 0, 0, 0, 0);
             await replacePage(doc, pageIdx, out);
           }} />
-          <ToolBtn icon="signature" label="توقيع" onPress={() => { setStrokes([]); setDrawMode('signature'); }} />
-          <ToolBtn icon="edit" label="رسم وتعليق" onPress={() => { setStrokes([]); setDrawMode('drawing'); }} />
-          <ToolBtn icon="layers" label="علامة مائية" onPress={() => { setWatermarkText(defaultWatermark); setShowWatermark(true); }} />
+          <ToolBtn icon="signature" label="توقيع" onPress={() => { setDrawTarget('doc'); setStrokes([]); setDrawMode('signature'); }} />
+          <ToolBtn icon="edit" label="رسم وتعليق" onPress={() => { setDrawTarget('doc'); setStrokes([]); setDrawMode('drawing'); }} />
+          <ToolBtn icon="layers" label="علامة مائية" onPress={() => { setDrawTarget('doc'); setWatermarkText(defaultWatermark); setShowWatermark(true); }} />
           <ToolBtn icon="trash" label="حذف الصفحة" danger onPress={() => {
             Alert.alert('حذف الصفحة', 'سيتم حذف هذه الصفحة من المستند.', [
               {text: 'إلغاء', style: 'cancel'},
@@ -1735,13 +2290,172 @@ export default function App() {
               }},
             ]);
           }} />
+        </ScrollView>
+      </View>
+    );
+  };
+
+  const renderReview = () => {
+    const pg = camPages[camSel];
+    const reviewTools: {icon: string; label: string; danger?: boolean; action: () => void}[] = [
+      {icon: 'camera', label: 'إعادة التقاط', action: () => openCamera(camMode, undefined, false, {reviewReturn: {kind: 'retake', index: camSel}})},
+      {icon: 'rotateR', label: 'تدوير', action: rotateReviewPage},
+      {icon: 'crop', label: 'قص الزوايا', action: async () => {
+        if (pg?.corners?.length === 8) {
+          setCorners([[pg.corners[0],pg.corners[1]],[pg.corners[2],pg.corners[3]],[pg.corners[4],pg.corners[5]],[pg.corners[6],pg.corners[7]]]);
+        } else if (pg) {
+          try {
+            const r = await Native.detectCorners(pg.originalPath || pg.path);
+            const c = r?.corners;
+            if (Array.isArray(c) && c.length === 8) setCorners([[c[0],c[1]],[c[2],c[3]],[c[4],c[5]],[c[6],c[7]]]);
+          } catch (e) {}
+        }
+        setCamCrop(true);
+      }},
+      {icon: 'text', label: 'استخراج نص', action: ocrReviewPage},
+      {icon: 'signature', label: 'توقيع', action: () => { setDrawTarget('review'); setStrokes([]); setDrawMode('signature'); }},
+      {icon: 'layers', label: 'علامة مائية', action: () => { setDrawTarget('review'); setWatermarkText(defaultWatermark); setShowWatermark(true); }},
+      {icon: 'grid', label: 'إدارة الصفحات', action: () => setShowManagePages(true)},
+      {icon: 'trash', label: 'حذف صفحة', danger: true, action: () => deleteReviewPage(camSel)},
+    ];
+    return (
+      <View style={{flex: 1, backgroundColor: t.bg}}>
+        <View style={s.subHeader}>
+          <Pressable style={s.iconBtn} onPress={discardReview}>
+            <Icon name="x" size={19} color={t.text} />
+          </Pressable>
+          <TextInput
+            value={reviewTitle} onChangeText={setReviewTitle}
+            placeholder="عنوان المستند" placeholderTextColor={t.sub}
+            style={[s.reviewTitleInput, {color: t.text, backgroundColor: t.card, borderColor: t.line}]}
+            returnKeyType="done" />
+          <Pressable onPress={() => setShowAddSheet(true)}
+            style={{flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.primary,
+              borderRadius: 999, paddingHorizontal: 15, paddingVertical: 10}}>
+            <Icon name="plus" size={17} color="#fff" sw={2.6} />
+            <Text style={{color: '#fff', fontWeight: '900', fontSize: 13.5}}>إضافة</Text>
+          </Pressable>
+        </View>
+
+        <ScrollView style={{flex: 1}} contentContainerStyle={{paddingBottom: 16}} showsVerticalScrollIndicator={false}>
+          <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 8}}>
+            <Text style={{color: t.sub, fontWeight: '800', fontSize: 13}}>
+              {reviewAppendId ? 'إضافة صفحات لمستند موجود' : 'مراجعة قبل الحفظ'}
+            </Text>
+            <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
+              <Pressable style={s.iconBtn} disabled={camSel <= 0}
+                onPress={() => setCamSel(Math.max(0, camSel - 1))}>
+                <Text style={{color: camSel <= 0 ? t.line : t.text, fontSize: 18, fontWeight: '700'}}>‹</Text>
+              </Pressable>
+              <Text style={{color: t.text, fontWeight: '900', fontSize: 14, minWidth: 44, textAlign: 'center'}}>
+                {camPages.length ? camSel + 1 : 0} / {camPages.length}
+              </Text>
+              <Pressable style={s.iconBtn} disabled={camSel >= camPages.length - 1}
+                onPress={() => setCamSel(Math.min(camPages.length - 1, camSel + 1))}>
+                <Text style={{color: camSel >= camPages.length - 1 ? t.line : t.text, fontSize: 18, fontWeight: '700'}}>›</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          {pg ? (
+            <View style={[s.editImageWrap, {flex: 0, height: Math.max(280, H * 0.40), marginVertical: 0}]}>
+              <Image source={{uri: 'file://' + pg.path}} style={s.editImage} resizeMode="contain" />
+              {camBusy ? (
+                <View style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0,
+                  backgroundColor: 'rgba(0,0,0,0.30)', alignItems: 'center', justifyContent: 'center'}}>
+                  <ActivityIndicator size="large" color="#fff" />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{gap: 9, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4}}>
+            {camPages.map((page, i) => (
+              <Pressable key={page.path + i} onPress={() => setCamSel(i)} style={{alignItems: 'center'}}>
+                <Image source={{uri: 'file://' + page.path}} resizeMode="cover"
+                  style={{width: 52, height: 68, borderRadius: 10, borderWidth: i === camSel ? 3 : 1,
+                    borderColor: i === camSel ? t.primary : t.line, backgroundColor: t.chip}} />
+                <Text style={{color: i === camSel ? t.primaryDark : t.sub, fontSize: 11, fontWeight: '900', marginTop: 3}}>{i + 1}</Text>
+              </Pressable>
+            ))}
+            <Pressable onPress={() => setShowAddSheet(true)} style={{alignItems: 'center'}}>
+              <View style={{width: 52, height: 68, borderRadius: 10, borderWidth: 1.5, borderColor: t.primary,
+                borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center'}}>
+                <Icon name="plus" size={21} color={t.primaryDark} />
+              </View>
+              <Text style={{color: t.primaryDark, fontSize: 11, fontWeight: '900', marginTop: 3}}>صفحة</Text>
+            </Pressable>
+          </ScrollView>
+
+          <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 10}}>
+            <Text style={[s.sectionTitle, {fontSize: 15}]}>الفلاتر</Text>
+            <Pressable onPress={() => setApplyAllFilters(v => !v)}
+              style={{flexDirection: 'row', alignItems: 'center', gap: 7}}>
+              <View style={{width: 22, height: 22, borderRadius: 7, alignItems: 'center', justifyContent: 'center',
+                backgroundColor: applyAllFilters ? t.primary : 'transparent',
+                borderWidth: 1.5, borderColor: applyAllFilters ? t.primary : t.line}}>
+                {applyAllFilters ? <Icon name="check" size={13} color="#fff" sw={3.2} /> : null}
+              </View>
+              <Text style={{color: t.text, fontWeight: '800', fontSize: 13}}>تطبيق على كل الصفحات</Text>
+            </Pressable>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterRow}>
+            {REVIEW_FILTERS.map(f => {
+              const active = (pg?.filter || 'original') === f.key;
+              return (
+                <Pressable key={f.key} style={s.filterCard} onPress={() => applyReviewFilter(f.key)}>
+                  <View>
+                    {pg ? <Image source={{uri: 'file://' + (pg.basePath || pg.path)}} style={[s.filterThumb, active && {borderColor: t.primary, borderWidth: 3}]} resizeMode="cover" /> : null}
+                    <View pointerEvents="none" style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0,
+                      borderRadius: 15, backgroundColor: f.tint}} />
+                  </View>
+                  <Text style={[s.filterLabel, active && {color: t.primaryDark}]} numberOfLines={1}>{f.label}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {!reviewAppendId ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flexGrow: 0}}
+              contentContainerStyle={{paddingHorizontal: 16, gap: 8, paddingTop: 4}}>
+              {folders.filter(f => f !== 'الكل').map(f => (
+                <Chip key={f} label={f} active={reviewFolder === f} onPress={() => setReviewFolder(f)} />
+              ))}
+            </ScrollView>
+          ) : null}
+
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{paddingHorizontal: 10, paddingTop: 8}}>
+            {reviewTools.map(tool => (
+              <ToolBtn key={tool.label} icon={tool.icon} label={tool.label} danger={tool.danger} onPress={tool.action} />
+            ))}
+          </ScrollView>
+        </ScrollView>
+
+        <View style={{paddingHorizontal: 16, paddingBottom: 18, paddingTop: 8,
+          backgroundColor: t.card, borderTopWidth: 1, borderTopColor: t.line}}>
+          <Pressable disabled={!camPages.length || camBusy} onPress={confirmReview}
+            style={({pressed}) => ({
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
+              backgroundColor: camPages.length ? '#16A34A' : t.line,
+              borderRadius: 999, paddingVertical: 16, opacity: pressed ? 0.85 : 1,
+              shadowColor: '#16A34A', shadowOpacity: 0.4, shadowRadius: 14,
+              shadowOffset: {width: 0, height: 6}, elevation: 6})}>
+            {camBusy ? <ActivityIndicator color="#fff" /> : <Icon name="check" size={22} color="#fff" sw={2.8} />}
+            <Text style={{color: '#fff', fontWeight: '900', fontSize: 16.5}}>
+              تأكيد وحفظ ({camPages.length} {camPages.length === 1 ? 'صفحة' : 'صفحات'})
+            </Text>
+          </Pressable>
         </View>
       </View>
     );
   };
 
   const tabBtn = (key: Screen, icon: string, label: string) => {
-    const active = screen === key || (key === 'home' && (screen === 'doc' || screen === 'edit'));
+    const active = screen === key
+      || (key === 'documents' && (screen === 'doc' || screen === 'edit' || screen === 'folders'))
+      || (key === 'account' && (screen === 'settings' || screen === 'about'));
     return (
       <Pressable style={s.tabBtn} android_ripple={{color: 'transparent'}} onPress={() => setScreen(key)}>
         <View style={[s.tabIconWrap, active && {backgroundColor: t.soft}]}>
@@ -1757,21 +2471,25 @@ export default function App() {
       <StatusBar barStyle={screen === 'home' || darkMode ? 'light-content' : 'dark-content'} backgroundColor={screen === 'home' ? t.header : t.bg} />
       <Animated.View style={{flex: 1, opacity: fade, transform: [{translateY: fade.interpolate({inputRange: [0, 1], outputRange: [10, 0]})}]}}>
         {screen === 'home' && renderHome()}
+        {screen === 'documents' && renderDocuments()}
         {screen === 'folders' && renderFolders()}
         {screen === 'settings' && renderSettings()}
         {screen === 'doc' && renderDoc()}
         {screen === 'edit' && renderEdit()}
         {screen === 'tools' && renderTools()}
+        {screen === 'account' && renderAccount()}
+        {screen === 'review' && renderReview()}
         {screen === 'about' && renderAbout()}
       </Animated.View>
 
-      {(screen === 'home' || screen === 'folders' || screen === 'tools') && (
+      {(screen === 'home' || screen === 'documents' || screen === 'tools' || screen === 'account') && (
         <>
           <Pressable style={s.importFab} onPress={() => doImport()}>
             <Icon name="image" size={22} color={t.primaryDark} />
           </Pressable>
           <Animated.View style={[s.fabWrap, {transform: [{scale: fabScale}]}]}>
-            <Pressable style={s.fab} onPress={() => openCamera('document')}>
+            <Pressable style={s.fab} onPress={() => openCamera('document')}
+              onLongPress={() => setScanSheet(true)}>
               <GradientBg from={t.primary} to={t.primaryDark} />
               <Icon name="scan" size={31} color="#fff" sw={2.1} />
             </Pressable>
@@ -1779,195 +2497,263 @@ export default function App() {
         </>
       )}
 
-      <View style={s.tabBar}>
-        {tabBtn('home', 'home', 'المستندات')}
-        {tabBtn('folders', 'folder', 'المجلدات')}
-        <View style={{width: 84}} />
-        {tabBtn('tools', 'wand', 'أدوات')}
-        {tabBtn('settings', 'settings', 'الإعدادات')}
-      </View>
+      {screen !== 'doc' && screen !== 'edit' && screen !== 'review' ? (
+        <View style={s.tabBar}>
+          {tabBtn('home', 'home', 'رئيسية')}
+          {tabBtn('documents', 'file', 'مستندات')}
+          <View style={{width: 76}} />
+          {tabBtn('tools', 'wand', 'أدوات')}
+          {tabBtn('account', 'user', 'حسابي')}
+        </View>
+      ) : null}
 
-      <Modal visible={camOpen} animationType="slide" onRequestClose={() => {
-        if (camReview) setCamReview(false);
-        else if (camPages.length) setCamReview(true);
-        else setCamOpen(false);
-      }}>
-        <View style={{flex: 1, backgroundColor: '#000', direction: 'rtl'}}>
-          {!camReview ? (
-            <>
-              <View style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0, backgroundColor: '#000'}} />
-              {/* guide frame */}
-              <View pointerEvents="none" style={{position: 'absolute', top: '15%', start: '8%', end: '8%',
-                height: camMode === 'document' ? '42%' : camMode === 'qr' ? '34%' : '30%',
-                borderWidth: 2.5, borderColor: 'rgba(255,255,255,0.9)', borderRadius: 18, overflow: 'hidden'}}>
-                <Animated.View style={{position: 'absolute', start: 10, end: 10, height: 2.5, borderRadius: 2,
-                  backgroundColor: t.primary, opacity: 0.9,
-                  top: scanLine.interpolate({inputRange: [0, 1], outputRange: ['4%', '94%']})}} />
-              </View>
-              {/* top bar */}
-              <View style={{flexDirection: 'row', alignItems: 'center', paddingTop: 44, paddingHorizontal: 16, gap: 10}}>
-                <Pressable onPress={() => camPages.length ? setCamReview(true) : setCamOpen(false)}
-                  style={{width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center'}}>
-                  <Icon name="x" size={20} color="#fff" />
-                </Pressable>
-                <View style={{flex: 1}}>
-                  <Text style={{color: '#fff', fontWeight: '900', fontSize: 17}}>
-                    {camMode === 'id' ? (camPages.length ? 'ظهر البطاقة' : 'وجه البطاقة')
-                      : CAM_MODES.find(m => m[0] === camMode)?.[2]}
-                  </Text>
-                  <Text style={{color: 'rgba(255,255,255,0.85)', fontSize: 12.5}}>
-                    {CAM_MODES.find(m => m[0] === camMode)?.[3]}
-                  </Text>
-                </View>
-                <Pressable onPress={() => { const v = !torch; setTorch(v); Native.setCameraTorch(v).catch(() => {}); }}
-                  style={{width: 42, height: 42, borderRadius: 21, backgroundColor: torch ? t.primary : 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center'}}>
-                  <Icon name="sun" size={20} color="#fff" />
-                </Pressable>
-              </View>
-              {/* modes row — always visible on camera page */}
-              <View style={{position: 'absolute', bottom: 222, start: 0, end: 0,
-                flexDirection: 'row', justifyContent: 'center', gap: 6, paddingHorizontal: 8}}>
-                  {CAM_MODES.map(([key, icon, label]) => {
-                    const active = camMode === key;
-                    return (
-                      <Pressable key={key} onPress={() => setCamMode(key)} style={{
-                        flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10,
-                        paddingVertical: 8, borderRadius: 999,
-                        backgroundColor: active ? t.primary : 'rgba(0,0,0,0.55)',
-                        borderWidth: 1, borderColor: active ? t.primary : 'rgba(255,255,255,0.4)'}}>
-                        <Icon name={icon} size={15} color="#fff" />
-                        <Text style={{color: '#fff', fontWeight: '900', fontSize: 12}}>{label}</Text>
+      <Modal visible={showAddSheet} transparent animationType="slide" onRequestClose={() => setShowAddSheet(false)}>
+        <Pressable style={s.sheetBackdrop} onPress={() => setShowAddSheet(false)}>
+          <Pressable style={[s.sheet, {maxHeight: '80%'}]} onPress={() => {}}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>إضافة صفحة</Text>
+            <Pressable style={s.sheetRow} onPress={() => {
+              setShowAddSheet(false);
+              openCamera(camMode, undefined, false, {reviewReturn: {kind: 'add'}});
+            }}>
+              <Icon name="camera" size={21} color={t.primaryDark} />
+              <Text style={s.sheetRowText}>مسح صفحة جديدة بالكاميرا</Text>
+            </Pressable>
+            <Pressable style={s.sheetRow} onPress={() => {
+              setShowAddSheet(false);
+              openCamera('document', undefined, true, {reviewReturn: {kind: 'add'}});
+            }}>
+              <Icon name="layers" size={21} color={t.primaryDark} />
+              <Text style={s.sheetRowText}>مسح متتابع Batch</Text>
+            </Pressable>
+            <Pressable style={s.sheetRow} onPress={() => importToReview('images')}>
+              <Icon name="image" size={21} color={t.primaryDark} />
+              <Text style={s.sheetRowText}>استيراد صور من المعرض</Text>
+            </Pressable>
+            <Pressable style={s.sheetRow} onPress={() => importToReview('pdf')}>
+              <Icon name="file" size={21} color={t.primaryDark} />
+              <Text style={s.sheetRowText}>استيراد صفحات من PDF</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={showManagePages} transparent animationType="slide" onRequestClose={() => setShowManagePages(false)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>إدارة الصفحات ({camPages.length})</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 12}}>
+                {camPages.map((page, i) => (
+                  <View key={page.path + i} style={{width: (W - 40 - 24) / 3, alignItems: 'center'}}>
+                    <Pressable onPress={() => { setCamSel(i); setShowManagePages(false); }}>
+                      <Image source={{uri: 'file://' + page.path}} resizeMode="cover"
+                        style={{width: (W - 40 - 24) / 3, height: ((W - 40 - 24) / 3) * 1.3, borderRadius: 12,
+                          borderWidth: i === camSel ? 3 : 1, borderColor: i === camSel ? t.primary : t.line,
+                          backgroundColor: t.chip}} />
+                    </Pressable>
+                    <Text style={{color: t.sub, fontWeight: '900', fontSize: 12, marginTop: 5}}>صفحة {i + 1}</Text>
+                    <View style={{flexDirection: 'row', gap: 6, marginTop: 5}}>
+                      <Pressable style={[s.iconBtn, {width: 34, height: 34}]} onPress={() => moveReviewPage(i, -1)}>
+                        <Text style={{color: t.text, fontWeight: '900'}}>‹</Text>
                       </Pressable>
-                    );
-                  })}
+                      <Pressable style={[s.iconBtn, {width: 34, height: 34}]} onPress={() => moveReviewPage(i, 1)}>
+                        <Text style={{color: t.text, fontWeight: '900'}}>›</Text>
+                      </Pressable>
+                      <Pressable style={[s.iconBtn, {width: 34, height: 34}]} onPress={() => deleteReviewPage(i)}>
+                        <Icon name="trash" size={16} color={t.danger} />
+                      </Pressable>
+                    </View>
+                  </View>
+                ))}
               </View>
-              {/* bottom controls */}
-              <View style={{position: 'absolute', bottom: 0, start: 0, end: 0, paddingBottom: 26, paddingTop: 12,
-                backgroundColor: 'rgba(0,0,0,0.45)'}}>
-                {/* thumbnails strip + count */}
-                <View style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10, minHeight: 58}}>
-                  <Pressable disabled={!camPages.length} onPress={() => { setCamSel(camPages.length - 1); setCamReview(true); }}
-                    style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-                    {camPages.length ? (
-                      <Image source={{uri: 'file://' + camPages[camPages.length - 1].path}}
-                        style={{width: 42, height: 54, borderRadius: 8, borderWidth: 2, borderColor: '#fff'}} resizeMode="cover" />
-                    ) : (
-                      <View style={{width: 42, height: 54, borderRadius: 8, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.5)',
-                        alignItems: 'center', justifyContent: 'center'}}>
-                        <Icon name="image" size={18} color="rgba(255,255,255,0.7)" />
+            </ScrollView>
+            <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={() => setShowManagePages(false)}>
+              <Icon name="check" size={19} color="#fff" />
+              <Text style={s.primaryBtnText}>تمام</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!shareDoc} transparent animationType="slide" onRequestClose={() => setShareDoc(null)}>
+        <Pressable style={s.sheetBackdrop} onPress={() => setShareDoc(null)}>
+          <Pressable style={[s.sheet, {maxHeight: '92%'}]} onPress={() => {}}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle} numberOfLines={1}>مشاركة «{shareDoc?.title}»</Text>
+            <Text style={s.infoText}>الجودة والضغط</Text>
+            <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9, marginBottom: 6}}>
+              {[['high', 'عالية'], ['medium', 'متوسطة'], ['small', 'مضغوطة']].map(([key, label]) => (
+                <Chip key={key} label={label} active={shareQuality === key} onPress={() => setShareQuality(key)} />
+              ))}
+            </View>
+            {shareDoc && (<>
+              <Pressable style={s.sheetRow} onPress={() => { const d = shareDoc; setShareDoc(null); sharePdfQuality(d, shareQuality); }}>
+                <Icon name="file" size={21} color="#E5484D" /><Text style={s.sheetRowText}>PDF واحد لكل الصفحات</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { const d = shareDoc; setShareDoc(null); shareWordDoc(d); }}>
+                <Icon name="word" size={21} color="#1D4ED8" /><Text style={s.sheetRowText}>Word (نص OCR + صور الصفحات)</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { const d = shareDoc; setShareDoc(null); shareLongImage(d, shareQuality); }}>
+                <Icon name="long" size={21} color="#7C3AED" /><Text style={s.sheetRowText}>صورة طويلة واحدة</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { const d = shareDoc; setShareDoc(null); shareDocImages(d, shareQuality); }}>
+                <Icon name="image" size={21} color="#2563EB" /><Text style={s.sheetRowText}>صور منفصلة JPG</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { const d = shareDoc; setShareDoc(null); shareSeparatePdfs(d, shareQuality); }}>
+                <Icon name="layers" size={21} color="#DB2777" /><Text style={s.sheetRowText}>PDF منفصل لكل صفحة</Text>
+              </Pressable>
+              <Pressable style={s.sheetRow} onPress={() => { const d = shareDoc; setShareDoc(null); openExport(d, 'zip', shareQuality); }}>
+                <Icon name="archive" size={21} color="#B8860B" /><Text style={s.sheetRowText}>ZIP شامل (PDF + Word + صور)</Text>
+              </Pressable>
+            </>)}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal visible={!!pickerTool} transparent animationType="slide" onRequestClose={() => setPickerTool(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '88%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>اختر المستند</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {[...docs].sort((a, b) => b.updatedAt - a.updatedAt).map(doc => (
+                <Pressable key={doc.id} style={s.sheetRow} onPress={() => pickerTool && runDocTool(pickerTool, doc)}>
+                  <Image source={{uri: 'file://' + doc.pages[0]}} resizeMode="cover"
+                    style={{width: 40, height: 52, borderRadius: 8, backgroundColor: t.chip}} />
+                  <View style={{flex: 1, minWidth: 0}}>
+                    <Text style={[s.sheetRowText]} numberOfLines={1}>{doc.title}</Text>
+                    <Text style={s.docMeta}>{doc.pages.length} صفحة • {fmtDate(doc.updatedAt)}</Text>
+                  </View>
+                  <Icon name="back" size={17} color={t.sub} />
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable style={[s.ghostBtn, {marginTop: 12}]} onPress={() => setPickerTool(null)}>
+              <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!extractDoc} transparent animationType="slide" onRequestClose={() => setExtractDoc(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>استخراج صفحات — اختر الصفحات</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 12}}>
+                {extractDoc?.pages.map((pg, i) => {
+                  const chosen = extractSel.includes(i);
+                  return (
+                    <Pressable key={pg + i} style={{width: (W - 40 - 24) / 3, alignItems: 'center'}}
+                      onPress={() => setExtractSel(prev => chosen ? prev.filter(x => x !== i) : [...prev, i])}>
+                      <View>
+                        <Image source={{uri: 'file://' + pg}} resizeMode="cover"
+                          style={{width: (W - 40 - 24) / 3, height: ((W - 40 - 24) / 3) * 1.3, borderRadius: 12,
+                            borderWidth: chosen ? 3 : 1, borderColor: chosen ? t.primary : t.line,
+                            backgroundColor: t.chip, opacity: chosen ? 1 : 0.75}} />
+                        {chosen ? (
+                          <View style={{position: 'absolute', top: 7, end: 7, width: 24, height: 24, borderRadius: 12,
+                            backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center'}}>
+                            <Icon name="check" size={14} color="#fff" sw={3.2} />
+                          </View>
+                        ) : null}
                       </View>
-                    )}
-                    <View>
-                      <Text style={{color: '#fff', fontWeight: '900', fontSize: 15}}>{camPages.length} صورة</Text>
-                      <Text style={{color: 'rgba(255,255,255,0.8)', fontSize: 11.5}}>
-                        {camPages.length ? 'اضغط للمراجعة والتعديل' : 'لسه ما مسحتش'}
+                      <Text style={{color: chosen ? t.primaryDark : t.sub, fontWeight: '900', fontSize: 12, marginTop: 5}}>
+                        صفحة {i + 1}
                       </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </ScrollView>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={extractToDoc}>
+                <Icon name="extract" size={18} color="#fff" />
+                <Text style={s.primaryBtnText}>مستند جديد ({extractSel.length})</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={extractToPdf}>
+                <Text style={{color: t.text, fontWeight: '900'}}>مشاركة PDF</Text>
+              </Pressable>
+            </View>
+            <Pressable style={[s.ghostBtn, {marginTop: 9}]} onPress={() => setExtractDoc(null)}>
+              <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={!!reorderDocId} transparent animationType="slide" onRequestClose={() => setReorderDocId(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>إعادة ترتيب الصفحات</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {docs.find(d => d.id === reorderDocId)?.pages.map((pg, i, arr) => {
+                const doc = docs.find(d => d.id === reorderDocId);
+                if (!doc) return null;
+                return (
+                  <View key={pg + i} style={s.sheetRow}>
+                    <Image source={{uri: 'file://' + pg}} resizeMode="cover"
+                      style={{width: 42, height: 55, borderRadius: 8, backgroundColor: t.chip}} />
+                    <Text style={[s.sheetRowText, {flex: 1}]}>صفحة {i + 1} من {arr.length}</Text>
+                    <Pressable style={s.iconBtn} disabled={i === 0} onPress={() => movePage(doc, i, -1)}>
+                      <Text style={{color: i === 0 ? t.line : t.text, fontWeight: '900', fontSize: 17}}>‹</Text>
+                    </Pressable>
+                    <Pressable style={s.iconBtn} disabled={i === arr.length - 1} onPress={() => movePage(doc, i, 1)}>
+                      <Text style={{color: i === arr.length - 1 ? t.line : t.text, fontWeight: '900', fontSize: 17}}>›</Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </ScrollView>
+            <Pressable style={[s.primaryBtn, {justifyContent: 'center'}]} onPress={() => setReorderDocId(null)}>
+              <Icon name="check" size={19} color="#fff" />
+              <Text style={s.primaryBtnText}>تمام</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={mergePicker} transparent animationType="slide" onRequestClose={() => setMergePicker(false)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>دمج مستندات — اختر مستندين أو أكثر</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {[...docs].sort((a, b) => b.updatedAt - a.updatedAt).map(doc => {
+                const chosen = selectedIds.includes(doc.id);
+                return (
+                  <Pressable key={doc.id} style={s.sheetRow}
+                    onPress={() => setSelectedIds(prev => chosen ? prev.filter(id => id !== doc.id) : [...prev, doc.id])}>
+                    <View style={{width: 24, height: 24, borderRadius: 7, alignItems: 'center', justifyContent: 'center',
+                      backgroundColor: chosen ? t.primary : 'transparent',
+                      borderWidth: 1.5, borderColor: chosen ? t.primary : t.line}}>
+                      {chosen ? <Icon name="check" size={14} color="#fff" sw={3.2} /> : null}
+                    </View>
+                    <Image source={{uri: 'file://' + doc.pages[0]}} resizeMode="cover"
+                      style={{width: 40, height: 52, borderRadius: 8, backgroundColor: t.chip}} />
+                    <View style={{flex: 1, minWidth: 0}}>
+                      <Text style={s.sheetRowText} numberOfLines={1}>{doc.title}</Text>
+                      <Text style={s.docMeta}>{doc.pages.length} صفحة</Text>
                     </View>
                   </Pressable>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flex: 1}}
-                    contentContainerStyle={{gap: 7, paddingEnd: 4}}>
-                    {camPages.map((p, i) => (
-                      <Pressable key={p.path + i} onPress={() => { setCamSel(i); setCamReview(true); }}>
-                        <Image source={{uri: 'file://' + p.path}}
-                          style={{width: 38, height: 50, borderRadius: 7, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.75)'}} resizeMode="cover" />
-                        <Text style={{color: '#fff', fontSize: 10, fontWeight: '900', textAlign: 'center'}}>{i + 1}</Text>
-                      </Pressable>
-                    ))}
-                  </ScrollView>
-                  {/* Batch option inside normal scan */}
-                  <Pressable onPress={() => setCamBatch(v => !v)} style={{
-                    flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13,
-                    paddingVertical: 10, borderRadius: 999,
-                    backgroundColor: camBatch ? t.primary : 'rgba(255,255,255,0.16)',
-                    borderWidth: 1, borderColor: camBatch ? t.primary : 'rgba(255,255,255,0.45)'}}>
-                    <Icon name="layers" size={16} color="#fff" />
-                    <Text style={{color: '#fff', fontWeight: '900', fontSize: 13}}>Batch {camBatch ? 'شغال' : 'مقفول'}</Text>
-                  </Pressable>
-                </View>
-                <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 34, marginTop: 14}}>
-                  <Pressable disabled={!camPages.length} onPress={() => finishCamera(camPages)}
-                    style={{width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center',
-                      backgroundColor: camPages.length ? t.primary : 'rgba(255,255,255,0.18)'}}>
-                    <Icon name="check" size={26} color="#fff" sw={2.6} />
-                  </Pressable>
-                  <Pressable onPress={capturePage} disabled={camBusy} style={{
-                    width: 82, height: 82, borderRadius: 41, borderWidth: 5, borderColor: '#fff',
-                    backgroundColor: camBusy ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.92)',
-                    alignItems: 'center', justifyContent: 'center'}}>
-                    {camBusy ? <ActivityIndicator color={t.primaryDark} /> : <Icon name="camera" size={34} color={t.primaryDark} />}
-                  </Pressable>
-                  <Pressable onPress={() => doImport(camAppendRef.current || undefined)}
-                    style={{width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.18)'}}>
-                    <Icon name="image" size={24} color="#fff" />
-                  </Pressable>
-                </View>
-                <Text style={{color: 'rgba(255,255,255,0.85)', textAlign: 'center', fontSize: 12, marginTop: 10}}>
-                  {camBatch ? 'Batch شغال: امسح ورقة ورا التانية من غير خروج' : 'فعّل Batch لو هتمسح صفحات كتير ورا بعض'}
-                </Text>
-              </View>
-            </>
-          ) : (
-            /* ---------- review captured pages ---------- */
-            <View style={{flex: 1, backgroundColor: t.bg}}>
-              <View style={{flexDirection: 'row', alignItems: 'center', paddingTop: 44, paddingHorizontal: 16, gap: 10}}>
-                <Pressable style={s.iconBtn} onPress={() => setCamReview(false)}>
-                  <Icon name="camera" size={20} color={t.text} />
-                </Pressable>
-                <View style={{flex: 1}}>
-                  <Text style={s.subHeaderTitle}>مراجعة المسح ({camPages.length})</Text>
-                  <Text style={s.docMeta}>عدّل أو امسح أي صفحة، أو امسح ورقة تانية</Text>
-                </View>
-                <Pressable disabled={!camPages.length || camBusy} onPress={() => finishCamera(camPages)}
-                  style={{backgroundColor: t.primary, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11}}>
-                  <Text style={{color: '#fff', fontWeight: '900'}}>حفظ</Text>
-                </Pressable>
-              </View>
-              {camPages[camSel] ? (
-                <Image source={{uri: 'file://' + camPages[camSel].path}}
-                  style={{flex: 1, margin: 16, borderRadius: 18, backgroundColor: t.chip}} resizeMode="contain" />
-              ) : null}
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{gap: 9, paddingHorizontal: 16, paddingBottom: 8}}>
-                {camPages.map((p, i) => (
-                  <Pressable key={p.path + i} onPress={() => setCamSel(i)}>
-                    <Image source={{uri: 'file://' + p.path}} resizeMode="cover"
-                      style={{width: 54, height: 70, borderRadius: 10, borderWidth: i === camSel ? 3 : 1,
-                        borderColor: i === camSel ? t.primary : t.line}} />
-                    <Text style={{color: t.sub, fontSize: 11, fontWeight: '900', textAlign: 'center', marginTop: 3}}>{i + 1}</Text>
-                  </Pressable>
-                ))}
-                <Pressable onPress={() => setCamReview(false)} style={{width: 54, height: 70, borderRadius: 10,
-                  borderWidth: 1.5, borderColor: t.primary, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center'}}>
-                  <Icon name="plus" size={22} color={t.primaryDark} />
-                  <Text style={{color: t.primaryDark, fontSize: 10, fontWeight: '900'}}>ورقة تانية</Text>
-                </Pressable>
-              </ScrollView>
-              <View style={{flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: 10, paddingBottom: 30, paddingTop: 8}}>
-                <ToolBtn icon="crop" label="قص الزوايا" onPress={() => {
-                  const p = camPages[camSel];
-                  if (p?.corners?.length === 8) {
-                    setCorners([[p.corners[0],p.corners[1]],[p.corners[2],p.corners[3]],[p.corners[4],p.corners[5]],[p.corners[6],p.corners[7]]]);
-                  }
-                  setCamCrop(true);
-                }} />
-                <ToolBtn icon="rotateR" label="تدوير" onPress={() => camEditPage(camSel, 'rotate')} />
-                <ToolBtn icon="wand" label="تحسين" onPress={() => camEditPage(camSel, 'magic')} />
-                <ToolBtn icon="file" label="أبيض وأسود" onPress={() => camEditPage(camSel, 'bw')} />
-                <ToolBtn icon="image" label="الأصل" onPress={() => camEditPage(camSel, 'original')} />
-                <ToolBtn icon="trash" label="حذف" danger onPress={() => {
-                  const next = camPages.filter((_, i) => i !== camSel);
-                  setCamPages(next); setCamSel(Math.max(0, Math.min(camSel, next.length - 1)));
-                  if (!next.length) setCamReview(false);
-                }} />
-              </View>
-              {camBusy ? (
-                <View style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0,
-                  backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center'}}>
-                  <ActivityIndicator size="large" color="#fff" />
-                </View>
-              ) : null}
+                );
+              })}
+            </ScrollView>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]}
+                onPress={() => { setMergePicker(false); mergeSelected(); }}>
+                <Icon name="merge" size={18} color="#fff" />
+                <Text style={s.primaryBtnText}>دمج ({selectedIds.length})</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setMergePicker(false)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
             </View>
-          )}
+          </View>
         </View>
       </Modal>
 
@@ -1987,7 +2773,8 @@ export default function App() {
                 try {
                   const flat = corners.flat();
                   const out: string = await Native.perspectiveCrop(p.originalPath, flat);
-                  setCamPages(prev => prev.map((x, i) => i === camSel ? {...x, path: out, corners: flat} : x));
+                  setCamPages(prev => prev.map((x, i) => i === camSel ? {...x, path: out, basePath: out, corners: flat, filter: 'original'} : x));
+                  setReviewFilter('original');
                   setCamCrop(false);
                 } catch (e: any) { Alert.alert('تعذر القص', String(e?.message || e)); }
                 finally { setCamBusy(false); }
@@ -2349,6 +3136,9 @@ export default function App() {
             <View style={s.sheetHandle} />
             <Text style={s.sheetTitle} numberOfLines={1}>{sheetDoc?.title}</Text>
             {sheetDoc && (<>
+              <Pressable style={s.sheetRow} onPress={() => { const d = sheetDoc; setSheetDoc(null); setShareQuality(pdfQuality); setShareDoc(d); }}>
+                <Icon name="share" size={21} color={t.primaryDark} /><Text style={s.sheetRowText}>مشاركة: PDF وWord وصورة طويلة وصور</Text>
+              </Pressable>
               <Pressable style={s.sheetRow} onPress={() => { const d = sheetDoc; setSheetDoc(null); setExportPageSize(defaultPageSize); setExportQuality(pdfQuality); setExportDoc(d); }}>
                 <Icon name="download" size={21} color={t.primaryDark} /><Text style={s.sheetRowText}>مركز التصدير: PDF وWord وصور وZIP</Text>
               </Pressable>
@@ -2579,7 +3369,7 @@ export default function App() {
               <CornerEditor uri={'file://' + current.pages[pageIdx]} corners={corners} setCorners={setCorners} color={t.primary} />
             ) : null}
             <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
-              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={openCrop}>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => openCrop()}>
                 <Text style={{color: t.text, fontWeight: '800'}}>كشف تلقائي</Text>
               </Pressable>
               <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setCorners([[0.02,0.02],[0.98,0.02],[0.98,0.98],[0.02,0.98]])}>
@@ -2665,7 +3455,7 @@ export default function App() {
         </View>
       </Modal>
 
-      <Modal visible={!!drawMode && !!current} transparent animationType="slide" onRequestClose={() => setDrawMode(null)}>
+      <Modal visible={!!drawMode && (!!current || drawTarget === 'review')} transparent animationType="slide" onRequestClose={() => setDrawMode(null)}>
         <View style={s.sheetBackdrop}>
           <View style={[s.sheet, {maxHeight: '94%'}]}>
             <View style={s.sheetHandle} />
@@ -2679,16 +3469,25 @@ export default function App() {
             )}
             <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
               <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
-                if (!current || !drawMode) return;
+                if (!drawMode) return;
+                if (drawTarget === 'doc' && !current) return;
+                if (drawTarget === 'review' && !camPages[camSel]) return;
                 setBusy('جارٍ الحفظ على الصفحة…');
                 try {
                   const json = JSON.stringify(strokes);
+                  const sourcePath = drawTarget === 'review' ? camPages[camSel].path : current!.pages[pageIdx];
                   const out: string = await Native.annotateImage(
-                    current.pages[pageIdx], '',
+                    sourcePath, '',
                     drawMode === 'signature' ? json : '',
                     drawMode === 'drawing' ? json : '',
                     drawMode === 'drawing' ? noteText : '');
-                  await replacePage(current, pageIdx, out);
+                  if (drawTarget === 'review') {
+                    setCamPages(prev => prev.map((x, i) => i === camSel
+                      ? {...x, path: out, basePath: out, filter: 'original'} : x));
+                    setReviewFilter('original');
+                  } else {
+                    await replacePage(current!, pageIdx, out);
+                  }
                   setDrawMode(null); setStrokes([]); setNoteText('');
                   showToast('تم الحفظ على الصفحة');
                 } catch (e: any) { Alert.alert('تعذر الحفظ', String(e?.message || e)); }
@@ -2707,7 +3506,7 @@ export default function App() {
         </View>
       </Modal>
 
-      <Modal visible={showWatermark && !!current} transparent animationType="fade" onRequestClose={() => setShowWatermark(false)}>
+      <Modal visible={showWatermark && (!!current || drawTarget === 'review')} transparent animationType="fade" onRequestClose={() => setShowWatermark(false)}>
         <View style={s.modalBackdrop}>
           <View style={s.modalCard}>
             <Text style={s.modalTitle}>علامة مائية</Text>
@@ -2715,12 +3514,20 @@ export default function App() {
               placeholder="نص العلامة المائية" placeholderTextColor={t.sub} style={s.modalInput} autoFocus />
             <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
               <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
-                if (!current) return;
+                if (drawTarget === 'doc' && !current) return;
+                if (drawTarget === 'review' && !camPages[camSel]) return;
                 setBusy('جارٍ إضافة العلامة…');
                 try {
+                  const sourcePath = drawTarget === 'review' ? camPages[camSel].path : current!.pages[pageIdx];
                   const out: string = await Native.annotateImage(
-                    current.pages[pageIdx], watermarkText, '', '', '');
-                  await replacePage(current, pageIdx, out);
+                    sourcePath, watermarkText, '', '', '');
+                  if (drawTarget === 'review') {
+                    setCamPages(prev => prev.map((x, i) => i === camSel
+                      ? {...x, path: out, basePath: out, filter: 'original'} : x));
+                    setReviewFilter('original');
+                  } else {
+                    await replacePage(current!, pageIdx, out);
+                  }
                   setShowWatermark(false); showToast('أُضيفت العلامة المائية');
                 } catch (e: any) { Alert.alert('تعذر الإضافة', String(e?.message || e)); }
                 finally { setBusy(''); }
@@ -2815,7 +3622,7 @@ function styles(t: Theme) {
     filterHint: {color: t.sub, fontSize: 11, marginTop: 1},
     tabBar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, borderRadius: 27, marginHorizontal: 14, marginBottom: 12, paddingTop: 8, paddingBottom: 9, paddingHorizontal: 6, shadowColor: '#0B1F1A', shadowOpacity: 0.14, shadowRadius: 18, shadowOffset: {width: 0, height: 8}, elevation: 10},
     tabIconWrap: {width: 54, height: 32, borderRadius: 16, overflow: 'hidden', alignItems: 'center', justifyContent: 'center'},
-    tabBtn: {alignItems: 'center', gap: 3, minWidth: 72},
+    tabBtn: {flex: 1, alignItems: 'center', gap: 3, minWidth: 0},
     tabLabel: {color: t.sub, fontSize: 12},
     fabWrap: {position: 'absolute', bottom: 56, alignSelf: 'center', zIndex: 20},
     fab: {width: 70, height: 70, borderRadius: 35, overflow: 'hidden', backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: t.card, shadowColor: t.primaryDark, shadowOpacity: 0.5, shadowRadius: 16, shadowOffset: {width: 0, height: 8}, elevation: 10},
@@ -2830,11 +3637,39 @@ function styles(t: Theme) {
     sheetHandle: {width: 44, height: 5, borderRadius: 3, backgroundColor: t.line, alignSelf: 'center', marginBottom: 14},
     sheetTitle: {color: t.text, fontSize: 17, fontWeight: '900', marginBottom: 10, textAlign: 'right'},
     sheetRow: {flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line},
-    sheetRowText: {color: t.text, fontSize: 15, fontWeight: '700'},
+    sheetRowText: {flex: 1, color: t.text, fontSize: 15, fontWeight: '700', textAlign: 'right'},
     modalBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', padding: 22},
     modalCard: {width: '100%', backgroundColor: t.card, borderRadius: 26, padding: 20},
     modalTitle: {color: t.text, fontSize: 17, fontWeight: '900', textAlign: 'right'},
     modalInput: {backgroundColor: t.chip, borderRadius: 14, paddingHorizontal: 14, height: 52, color: t.text, fontSize: 15, textAlign: 'right', marginTop: 14},
     ocrText: {color: t.text, fontSize: 14.5, lineHeight: 24, textAlign: 'right'},
+    sectionHead: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 18, paddingBottom: 10},
+    sectionTitle: {color: t.text, fontSize: 17, fontWeight: '900', textAlign: 'right'},
+    sectionLink: {fontSize: 13, fontWeight: '800'},
+    quickCard: {flexDirection: 'row', flexWrap: 'wrap', backgroundColor: t.card, borderRadius: 24, marginHorizontal: 14,
+      paddingVertical: 14, paddingHorizontal: 6, borderWidth: 1, borderColor: t.line,
+      shadowColor: '#0B1F1A', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 3},
+    quickItem: {width: '25%', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 2},
+    circleIcon: {width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center',
+      shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: {width: 0, height: 4}, elevation: 4},
+    circleIconSmall: {width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+      shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 7, shadowOffset: {width: 0, height: 3}, elevation: 3},
+    quickLabel: {color: t.text, fontSize: 12.5, fontWeight: '800', marginTop: 7, textAlign: 'center', lineHeight: 16, minHeight: 32},
+    toolGridCard: {flexDirection: 'row', flexWrap: 'wrap', backgroundColor: t.card, borderRadius: 24,
+      paddingVertical: 14, paddingHorizontal: 6, borderWidth: 1, borderColor: t.line,
+      shadowColor: '#0B1F1A', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 3},
+    toolGridItem: {width: '25%', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 2},
+    toolGridLabel: {color: t.text, fontSize: 12.5, fontWeight: '800', marginTop: 7, textAlign: 'center', lineHeight: 16, minHeight: 32},
+    docPrimaryBar: {flexDirection: 'row', backgroundColor: t.card, marginHorizontal: 14, marginTop: 6, marginBottom: 4,
+      borderRadius: 22, paddingVertical: 12, paddingHorizontal: 4, borderWidth: 1, borderColor: t.line,
+      shadowColor: '#0B1F1A', shadowOpacity: 0.07, shadowRadius: 12, shadowOffset: {width: 0, height: 5}, elevation: 3},
+    docPrimaryItem: {flex: 1, alignItems: 'center', paddingHorizontal: 1},
+    docPrimaryLabel: {color: t.text, fontSize: 12, fontWeight: '800', marginTop: 6, textAlign: 'center'},
+    docActionsScroll: {flexGrow: 0, backgroundColor: t.card, borderTopLeftRadius: 24, borderTopRightRadius: 24,
+      borderTopWidth: 1, borderTopColor: t.line, shadowColor: '#000', shadowOpacity: 0.10,
+      shadowRadius: 14, shadowOffset: {width: 0, height: -4}, elevation: 8},
+    docActionsRow: {flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, paddingHorizontal: 8},
+    reviewTitleInput: {flex: 1, minWidth: 0, height: 46, borderRadius: 14, borderWidth: 1,
+      paddingHorizontal: 13, fontSize: 15, fontWeight: '800', textAlign: 'right'},
   });
 }

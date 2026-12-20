@@ -210,6 +210,11 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             val out = Arguments.createMap()
             if (resultCode == Activity.RESULT_OK && data != null) {
                 out.putString("mode", data.getStringExtra("mode") ?: "document")
+                out.putString("action", data.getStringExtra("action") ?: "pages")
+                out.putString("captureMode", data.getStringExtra("captureMode") ?: "")
+                out.putBoolean("batch", data.getBooleanExtra("batch", false))
+                out.putBoolean("enhance", data.getBooleanExtra("enhance", false))
+                out.putBoolean("hd", data.getBooleanExtra("hd", true))
                 out.putString("qr", data.getStringExtra("qr") ?: "")
                 val pagesArr = Arguments.createArray()
                 try {
@@ -228,7 +233,7 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                 } catch (e: Exception) { /* empty pages */ }
                 out.putArray("pages", pagesArr)
             } else {
-                out.putString("mode", "document"); out.putString("qr", "")
+                out.putString("mode", "document"); out.putString("qr", ""); out.putString("action", "pages")
                 out.putArray("pages", Arguments.createArray())
             }
             promise.resolve(out)

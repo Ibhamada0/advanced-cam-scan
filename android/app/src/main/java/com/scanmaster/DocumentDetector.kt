@@ -46,8 +46,16 @@ object DocumentDetector {
     private val FULL_FRAME = floatArrayOf(0.02f, 0.02f, 0.98f, 0.02f, 0.98f, 0.98f, 0.02f, 0.98f)
     private const val CONFIDENCE_THRESHOLD = 0.50f
 
-    fun detect(bitmap: Bitmap): Result {
-        val maxDim = 640
+    fun detect(bitmap: Bitmap): Result = detect(bitmap, 640, null)
+
+    /**
+     * [maxDim] caps the working resolution (live analysis passes ~440 for
+     * speed; still capture keeps 640). [priorQuad] is the normalized quad
+     * tracked in the previous frame: candidates near it get a scoring bonus
+     * so the outline stays glued to the same page over patterned desks and
+     * keyboards instead of hopping to a neighbouring rectangle.
+     */
+    fun detect(bitmap: Bitmap, maxDim: Int, priorQuad: FloatArray?): Result {
         val scale = maxDim.toFloat() / max(bitmap.width, bitmap.height)
         val bmp = if (scale < 1f) Bitmap.createScaledBitmap(
             bitmap,
@@ -59,11 +67,11 @@ object DocumentDetector {
         val px = IntArray(w * h)
         bmp.getPixels(px, 0, w, 0, 0, w, h)
         if (bmp !== bitmap) bmp.recycle()
-        return detectPixels(px, w, h)
+        return detectPixels(px, w, h, priorQuad)
     }
 
     /** Core detector on raw ARGB pixels; kept Android-free for testability. */
-    fun detectPixels(px: IntArray, w: Int, h: Int): Result {
+    fun detectPixels(px: IntArray, w: Int, h: Int, priorQuad: FloatArray? = null): Result {
         val n = w * h
         val gray = FloatArray(n)
         val sat = FloatArray(n)
@@ -101,9 +109,23 @@ object DocumentDetector {
         }
         // Hysteresis thresholds from the magnitude distribution, not the mean
         // (the mean is dragged around by text density).
-        val sortedMag = nms.filter { it > 0f }.sorted()
-        if (sortedMag.size < 60) return Result(FULL_FRAME.copyOf(), false, 0f)
-        fun pct(p: Double) = sortedMag[min(sortedMag.size - 1, (sortedMag.size * p).toInt())]
+        // Percentile via histogram: sorting every magnitude boxed tens of
+        // thousands of Floats per frame and dominated live-analysis time.
+        val hist = IntArray(1024)
+        var magCount = 0
+        for (m in nms) if (m > 0f) {
+            hist[min(1023, m.toInt())]++; magCount++
+        }
+        if (magCount < 60) return Result(FULL_FRAME.copyOf(), false, 0f)
+        fun pct(p: Double): Float {
+            val target = (magCount * p).toInt()
+            var acc = 0
+            for (i in hist.indices) {
+                acc += hist[i]
+                if (acc >= target) return i.toFloat()
+            }
+            return 1023f
+        }
         val high = max(90f, pct(0.90))
         val low = max(45f, high * 0.42f)
         val edgeMask = hysteresis(nms, w, h, low, high)
@@ -155,7 +177,7 @@ object DocumentDetector {
         var best: Array<FloatArray>? = null
         var bestScore = -1f
         for (cand in candidates) {
-            val s = score(cand, w, h, nms, low, blur, sat)
+            val s = score(cand, w, h, nms, low, blur, sat, priorQuad)
             if (s > bestScore) { bestScore = s; best = cand }
         }
         val winner = best ?: return Result(FULL_FRAME.copyOf(), false, 0f)
@@ -165,7 +187,7 @@ object DocumentDetector {
 
         // Refine sides by fitting lines to strong edge pixels near each side.
         val refined = refine(winner, w, h, edgeMask) ?: winner
-        val refinedScore = score(refined, w, h, nms, low, blur, sat)
+        val refinedScore = score(refined, w, h, nms, low, blur, sat, priorQuad)
         val chosen = if (refinedScore >= bestScore - 0.04f) refined else winner
         val confidence = max(bestScore, refinedScore)
 
@@ -186,7 +208,8 @@ object DocumentDetector {
 
     private fun score(
         quad: Array<FloatArray>, w: Int, h: Int,
-        nms: FloatArray, low: Float, gray: FloatArray, sat: FloatArray
+        nms: FloatArray, low: Float, gray: FloatArray, sat: FloatArray,
+        priorQuad: FloatArray? = null
     ): Float {
         val area = abs(polygonArea(quad)) / (w * h).toFloat()
         if (area < 0.10f || area > 0.96f) return -1f
@@ -290,10 +313,37 @@ object DocumentDetector {
             if (p[1] < h * 0.012f || p[1] > h * 0.988f) touching++
         }
         val framePenalty = if (touching >= 7 && area > 0.94f) 0.22f else 0f
+        // Interior texture: a keyboard or patterned desk is strong edges
+        // everywhere inside the quad; a printed page is mostly blank between
+        // text lines. Mild penalty only, so dense text still passes.
+        var texHits = 0; var texSamples = 0
+        val texGrid = 22
+        for (i in 0 until texGrid) for (j in 0 until texGrid) {
+            val pt = quadPoint(quad, (i + 0.5f) / texGrid, (j + 0.5f) / texGrid)
+            val x = pt[0].toInt(); val y = pt[1].toInt()
+            if (x in 0 until w && y in 0 until h) {
+                texSamples++
+                if (nms[y * w + x] >= low) texHits++
+            }
+        }
+        val texFrac = if (texSamples == 0) 0f else texHits.toFloat() / texSamples
+        val texturePenalty = min(0.09f, max(0f, texFrac - 0.36f) * 0.30f)
+        // Temporal prior: reward staying on the page already being tracked.
+        var priorBonus = 0f
+        if (priorQuad != null && priorQuad.size == 8) {
+            var meanDiff = 0f
+            for (i in 0 until 4) {
+                meanDiff += abs(quad[i][0] / w - priorQuad[i * 2]) +
+                    abs(quad[i][1] / h - priorQuad[i * 2 + 1])
+            }
+            meanDiff /= 8f
+            priorBonus = 0.07f * (1f - min(1f, meanDiff / 0.14f))
+        }
 
         return (0.30f * edgeScore + 0.14f * contrastScore + 0.13f * angleScore +
             0.10f * oppScore + 0.09f * areaScore + 0.08f * aspectScore +
-            0.08f * centreScore + 0.08f * paperScore - framePenalty)
+            0.08f * centreScore + 0.08f * paperScore - framePenalty -
+            texturePenalty + priorBonus)
             .coerceIn(0f, 1f)
     }
 
@@ -348,31 +398,46 @@ object DocumentDetector {
     private fun refine(
         quad: Array<FloatArray>, w: Int, h: Int, edgeMask: BooleanArray
     ): Array<FloatArray>? {
-        val edgePts = mutableListOf<FloatArray>()
-        for (y in 0 until h) for (x in 0 until w) {
-            if (edgeMask[y * w + x]) edgePts.add(floatArrayOf(x.toFloat(), y.toFloat()))
+        var edgeIdx = IntArray(4096)
+        var edgeCount = 0
+        for (i in edgeMask.indices) {
+            if (edgeMask[i]) {
+                if (edgeCount == edgeIdx.size) edgeIdx = edgeIdx.copyOf(edgeIdx.size * 2)
+                edgeIdx[edgeCount++] = i
+            }
         }
-        if (edgePts.size < 80) return null
+        if (edgeCount < 80) return null
         val lines = arrayOfNulls<FloatArray>(4) // [a,b,c] with a*x+b*y=c, |(a,b)|=1
         for (side in 0 until 4) {
             val a = quad[side]; val b = quad[(side + 1) % 4]
             val dx = b[0] - a[0]; val dy = b[1] - a[1]
             val len2 = dx * dx + dy * dy
             val len = sqrt(len2)
-            val near = mutableListOf<FloatArray>()
-            for (p in edgePts) {
-                val t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2
+            var near = IntArray(512)
+            var nearCount = 0
+            for (e in 0 until edgeCount) {
+                val idx = edgeIdx[e]
+                val px = (idx % w).toFloat(); val py = (idx / w).toFloat()
+                val t = ((px - a[0]) * dx + (py - a[1]) * dy) / len2
                 if (t < 0.04f || t > 0.96f) continue
                 val projX = a[0] + dx * t; val projY = a[1] + dy * t
-                if (hypot(p[0] - projX, p[1] - projY) <= 4.5f) near.add(p)
+                if (hypot(px - projX, py - projY) <= 4.5f) {
+                    if (nearCount == near.size) near = near.copyOf(near.size * 2)
+                    near[nearCount++] = idx
+                }
             }
-            if (near.size < max(18, (len * 0.25f).toInt())) return null
+            if (nearCount < max(18, (len * 0.25f).toInt())) return null
             // Total least squares.
-            val mx = near.sumOf { it[0].toDouble() }.toFloat() / near.size
-            val my = near.sumOf { it[1].toDouble() }.toFloat() / near.size
+            var sumX = 0.0; var sumY = 0.0
+            for (e in 0 until nearCount) {
+                sumX += (near[e] % w).toDouble(); sumY += (near[e] / w).toDouble()
+            }
+            val mx = (sumX / nearCount).toFloat()
+            val my = (sumY / nearCount).toFloat()
             var sxx = 0.0; var syy = 0.0; var sxy = 0.0
-            for (p in near) {
-                val ex = (p[0] - mx).toDouble(); val ey = (p[1] - my).toDouble()
+            for (e in 0 until nearCount) {
+                val ex = (near[e] % w).toDouble() - mx
+                val ey = (near[e] / w).toDouble() - my
                 sxx += ex * ex; syy += ey * ey; sxy += ex * ey
             }
             val theta = 0.5 * atan2(2 * sxy, sxx - syy)
@@ -483,37 +548,62 @@ object DocumentDetector {
         return out
     }
 
+    // Separable dilation/erosion: a (2r+1)x(2r+1) window factors into a
+    // horizontal then a vertical 1-D pass, roughly halving morphology cost
+    // versus repeating 3x3 passes — this runs on 5 masks every frame.
     private fun dilate(mask: BooleanArray, w: Int, h: Int, radius: Int): BooleanArray {
-        var cur = mask
-        repeat(radius) {
-            val out = BooleanArray(w * h)
-            for (y in 0 until h) for (x in 0 until w) {
-                if (!cur[y * w + x]) continue
-                for (dy in -1..1) for (dx in -1..1) {
-                    val nx = x + dx; val ny = y + dy
-                    if (nx in 0 until w && ny in 0 until h) out[ny * w + nx] = true
-                }
+        if (radius <= 0) return mask
+        val tmp = BooleanArray(w * h)
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                var any = false
+                val x1 = max(0, x - radius); val x2 = min(w - 1, x + radius)
+                for (xx in x1..x2) if (mask[row + xx]) { any = true; break }
+                tmp[row + x] = any
             }
-            cur = out
         }
-        return cur
+        val out = BooleanArray(w * h)
+        for (y in 0 until h) {
+            val y1 = max(0, y - radius); val y2 = min(h - 1, y + radius)
+            for (x in 0 until w) {
+                var any = false
+                for (yy in y1..y2) if (tmp[yy * w + x]) { any = true; break }
+                out[y * w + x] = any
+            }
+        }
+        return out
     }
 
     private fun erode(mask: BooleanArray, w: Int, h: Int, radius: Int): BooleanArray {
-        var cur = mask
-        repeat(radius) {
-            val out = BooleanArray(w * h)
-            for (y in 0 until h) for (x in 0 until w) {
-                var all = true
-                for (dy in -1..1) for (dx in -1..1) {
-                    val nx = x + dx; val ny = y + dy
-                    if (nx !in 0 until w || ny !in 0 until h || !cur[ny * w + nx]) { all = false; break }
+        if (radius <= 0) return mask
+        val tmp = BooleanArray(w * h)
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                var all = x - radius >= 0 && x + radius < w
+                if (all) {
+                    for (xx in x - radius..x + radius) {
+                        if (!mask[row + xx]) { all = false; break }
+                    }
+                }
+                tmp[row + x] = all
+            }
+        }
+        val out = BooleanArray(w * h)
+        for (y in 0 until h) {
+            val fitsY = y - radius >= 0 && y + radius < h
+            for (x in 0 until w) {
+                var all = fitsY
+                if (all) {
+                    for (yy in y - radius..y + radius) {
+                        if (!tmp[yy * w + x]) { all = false; break }
+                    }
                 }
                 out[y * w + x] = all
             }
-            cur = out
         }
-        return cur
+        return out
     }
 
     private fun close(mask: BooleanArray, w: Int, h: Int, r: Int) = erode(dilate(mask, w, h, r), w, h, r)
@@ -529,18 +619,21 @@ object DocumentDetector {
         for (start in mask.indices) {
             if (!mask[start] || label[start] >= 0) continue
             val id = components.size
-            val pixels = mutableListOf<Int>()
+            // Growable primitive buffer: MutableList<Int> boxed every pixel.
+            var pixels = IntArray(1024)
+            var pixelCount = 0
             label[start] = id; stack.add(start)
             while (stack.isNotEmpty()) {
                 val i = stack.removeLast()
-                pixels.add(i)
+                if (pixelCount == pixels.size) pixels = pixels.copyOf(pixels.size * 2)
+                pixels[pixelCount++] = i
                 val x = i % w; val y = i / w
                 if (x > 0 && mask[i - 1] && label[i - 1] < 0) { label[i - 1] = id; stack.add(i - 1) }
                 if (x < w - 1 && mask[i + 1] && label[i + 1] < 0) { label[i + 1] = id; stack.add(i + 1) }
                 if (y > 0 && mask[i - w] && label[i - w] < 0) { label[i - w] = id; stack.add(i - w) }
                 if (y < h - 1 && mask[i + w] && label[i + w] < 0) { label[i + w] = id; stack.add(i + w) }
             }
-            components.add(pixels.toIntArray())
+            components.add(pixels.copyOf(pixelCount))
         }
         val minArea = (w * h * 0.035f).toInt()
         val maxArea = (w * h * 0.99f).toInt()
