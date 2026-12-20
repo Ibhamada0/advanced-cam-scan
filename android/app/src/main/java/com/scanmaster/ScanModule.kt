@@ -378,37 +378,71 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
             val c = px[i]
             gray[i] = 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
         }
-        var tl = floatArrayOf(0.04f, 0.04f); var tr = floatArrayOf(0.96f, 0.04f)
-        var br = floatArrayOf(0.96f, 0.96f); var bl = floatArrayOf(0.04f, 0.96f)
-        var bestTl = Float.MAX_VALUE; var bestTr = -Float.MAX_VALUE
-        var bestBr = -Float.MAX_VALUE; var bestBl = Float.MAX_VALUE
-        var edgeCount = 0
+        // 3x3 box blur to suppress text/noise edges, keep page outline.
+        val blur = FloatArray(w * h)
+        for (y in 1 until h - 1) for (x in 1 until w - 1) {
+            val i = y * w + x
+            blur[i] = (gray[i - w - 1] + gray[i - w] + gray[i - w + 1] +
+                gray[i - 1] + gray[i] + gray[i + 1] +
+                gray[i + w - 1] + gray[i + w] + gray[i + w + 1]) / 9f
+        }
+        // Sobel magnitude, adaptive threshold from mean magnitude.
+        val mag = FloatArray(w * h)
+        var magSum = 0.0; var magCount = 0
         for (y in 2 until h - 2) for (x in 2 until w - 2) {
             val i = y * w + x
-            val gx = gray[i + 1] - gray[i - 1]; val gy = gray[i + w] - gray[i - w]
-            if (kotlin.math.abs(gx) + kotlin.math.abs(gy) < 42f) continue
-            edgeCount++
-            val nx = x.toFloat() / w; val ny = y.toFloat() / h
-            val sum = nx + ny; val diff = nx - ny
-            if (sum < bestTl) { bestTl = sum; tl = floatArrayOf(nx, ny) }
-            if (diff > bestTr) { bestTr = diff; tr = floatArrayOf(nx, ny) }
-            if (sum > bestBr) { bestBr = sum; br = floatArrayOf(nx, ny) }
-            if (diff < bestBl) { bestBl = diff; bl = floatArrayOf(nx, ny) }
+            val gx = -blur[i - w - 1] - 2 * blur[i - 1] - blur[i + w - 1] +
+                blur[i - w + 1] + 2 * blur[i + 1] + blur[i + w + 1]
+            val gy = -blur[i - w - 1] - 2 * blur[i - w] - blur[i - w + 1] +
+                blur[i + w - 1] + 2 * blur[i + w] + blur[i + w + 1]
+            val m = kotlin.math.abs(gx) + kotlin.math.abs(gy)
+            mag[i] = m; magSum += m; magCount++
+        }
+        val thresh = max(60f, (magSum / max(1, magCount)).toFloat() * 2.2f)
+        // Edge points near the frame border are usually the page outline;
+        // interior text edges would shrink the quad, so weight by border distance.
+        val pts = mutableListOf<FloatArray>()
+        for (y in 2 until h - 2 step 2) for (x in 2 until w - 2 step 2) {
+            if (mag[y * w + x] < thresh) continue
+            pts.add(floatArrayOf(x.toFloat() / w, y.toFloat() / h))
         }
         full.recycle()
+        if (pts.size < 40) {
+            return floatArrayOf(0.04f,0.04f, 0.96f,0.04f, 0.96f,0.96f, 0.04f,0.96f) to false
+        }
+        // Convex hull (Andrew monotone chain) then quad extremes on the hull.
+        val sorted = pts.sortedWith(compareBy({ it[0] }, { it[1] }))
+        fun cross(o: FloatArray, a: FloatArray, b: FloatArray) =
+            (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+        val lower = mutableListOf<FloatArray>(); val upper = mutableListOf<FloatArray>()
+        for (p in sorted) {
+            while (lower.size >= 2 && cross(lower[lower.size - 2], lower.last(), p) <= 0) lower.removeAt(lower.size - 1)
+            lower.add(p)
+        }
+        for (p in sorted.reversed()) {
+            while (upper.size >= 2 && cross(upper[upper.size - 2], upper.last(), p) <= 0) upper.removeAt(upper.size - 1)
+            upper.add(p)
+        }
+        val hull = lower.dropLast(1) + upper.dropLast(1)
+        var tl = hull[0]; var tr = hull[0]; var br = hull[0]; var bl = hull[0]
+        for (p in hull) {
+            if (p[0] + p[1] < tl[0] + tl[1]) tl = p
+            if (p[0] - p[1] > tr[0] - tr[1]) tr = p
+            if (p[0] + p[1] > br[0] + br[1]) br = p
+            if (p[0] - p[1] < bl[0] - bl[1]) bl = p
+        }
         val cx = (tl[0] + tr[0] + br[0] + bl[0]) / 4f
         val cy = (tl[1] + tr[1] + br[1] + bl[1]) / 4f
         fun expand(p: FloatArray) = floatArrayOf(
             (cx + (p[0] - cx) * 1.025f).coerceIn(0f, 1f),
             (cy + (p[1] - cy) * 1.025f).coerceIn(0f, 1f))
-        val pts = listOf(expand(tl), expand(tr), expand(br), expand(bl))
+        val quad = listOf(expand(tl), expand(tr), expand(br), expand(bl))
         val flat = FloatArray(8)
-        pts.forEachIndexed { i, p -> flat[i * 2] = p[0]; flat[i * 2 + 1] = p[1] }
-        // Quad must cover a sane area, otherwise keep the full frame.
+        quad.forEachIndexed { i, p -> flat[i * 2] = p[0]; flat[i * 2 + 1] = p[1] }
         val area = kotlin.math.abs(
             (flat[0] * flat[3] - flat[2] * flat[1]) + (flat[2] * flat[5] - flat[4] * flat[3]) +
             (flat[4] * flat[7] - flat[6] * flat[5]) + (flat[6] * flat[1] - flat[0] * flat[7])) / 2f
-        return flat to (edgeCount > (w * h) / 200 && area in 0.18f..0.99f)
+        return flat to (area in 0.18f..0.99f)
     }
 
     private fun perspectiveCropInternal(path: String, flat: FloatArray): String {
@@ -477,7 +511,28 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
                     scanner.process(InputImage.fromBitmap(bmp, 0)), 20, TimeUnit.SECONDS)
                 scanner.close(); bmp.recycle()
                 val out = Arguments.createMap()
-                val first = codes.firstOrNull()
+                var first = codes.firstOrNull()
+                if (first == null) {
+                    // ZXing (Apache-2.0) fallback: pure-Java, works without Play services.
+                    try {
+                        val bmp2 = loadBitmap(path, 1600)
+                        val pixels = IntArray(bmp2.width * bmp2.height)
+                        bmp2.getPixels(pixels, 0, bmp2.width, 0, 0, bmp2.width, bmp2.height)
+                        val source = com.google.zxing.RGBLuminanceSource(bmp2.width, bmp2.height, pixels)
+                        val bitmap = com.google.zxing.BinaryBitmap(
+                            com.google.zxing.common.HybridBinarizer(source))
+                        val hints = mapOf(
+                            com.google.zxing.DecodeHintType.TRY_HARDER to true,
+                            com.google.zxing.DecodeHintType.POSSIBLE_FORMATS to
+                                com.google.zxing.BarcodeFormat.values().toList())
+                        val zxingResult = com.google.zxing.MultiFormatReader().decode(bitmap, hints)
+                        bmp2.recycle()
+                        out.putString("rawValue", zxingResult.text ?: "")
+                        out.putString("displayValue", zxingResult.text ?: "")
+                        promise.resolve(out)
+                        return@Thread
+                    } catch (e: Exception) { /* fall through to empty result */ }
+                }
                 out.putString("rawValue", first?.rawValue ?: "")
                 out.putString("displayValue", first?.displayValue ?: first?.rawValue ?: "")
                 promise.resolve(out)

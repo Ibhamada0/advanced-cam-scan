@@ -100,3 +100,14 @@ Signing secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSW
 ## 📜 الترخيص
 
 [MIT](LICENSE) © IBHAMADA
+
+## Open-source components
+
+- CameraX, ML Kit (document/text/barcode) — Google, Apache-2.0 / Play services terms
+- Tesseract OCR + Tesseract4Android (Arabic `ara` data) — Apache-2.0
+- ZXing core (QR/barcode fallback) — Apache-2.0
+- React Native, AsyncStorage, react-native-svg — MIT
+- Tajawal font — SIL Open Font License 1.1
+- Edge-detection pipeline follows the classic blur → Sobel/Canny → contour/hull → quad approach used by MIT-licensed scanners such as PocketScan; implemented in plain Kotlin without bundling OpenCV.
+
+Evaluated and not adopted: GPL/AGPL scanners (ScanLens, PixelScan/FairScan model, Scanly, iText) for license incompatibility with this MIT project; OpenCV Android (~30MB native) and PP-OCR Arabic (Android 13+/arm64-only, occasional updates) for size/compatibility; ML Kit modal scanner wrappers (react-native-document-scanner-plugin, MIT) because the in-app camera replaces the modal flow; zynkware Document-Scanning SDK (MIT but unmaintained since 2020, old OpenCV).

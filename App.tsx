@@ -1436,7 +1436,7 @@ export default function App() {
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>ملاحظات تقنية</Text>
         <Text style={s.infoText}>
-          المسح الذكي ومسح QR يعتمدان على ML Kit وخدمات Google Play. استخراج النص يدعم العربية
+          كاميرا المسح داخل التطبيق بـ CameraX مع قص تلقائي، ومسح QR بـ ML Kit وZXing (Apache-2.0)، واستخراج النص يدعم العربية
           (Tesseract) والإنجليزية (ML Kit) على الجهاز، وأفضل دقة للنص العربي المطبوع الواضح.
         </Text>
       </View>
