@@ -26,16 +26,90 @@ object ScanProcessing {
 
     data class Processed(val path: String, val originalPath: String, val corners: FloatArray, val detected: Boolean)
 
-    fun process(context: Context, path: String, mode: String): Processed {
+    /**
+     * Capture pipeline. [liveQuad] is the confident live outline in
+     * normalized analysis-frame coordinates (aspect [liveAspect]); it is
+     * mapped into the full capture and used whenever re-detection on the
+     * full-resolution frame fails or is less confident — previously the
+     * live corners were discarded, so a page the preview had locked onto
+     * could still come back uncropped when full-frame detection missed on
+     * patterned backgrounds.
+     */
+    fun process(
+        context: Context, path: String, mode: String,
+        liveQuad: FloatArray? = null, liveConfidence: Float = 0f,
+        liveAspect: Float = 0f
+    ): Processed {
         val forcePortrait = mode == "document" || mode == "id" || mode == "passport"
-        val upright = bakeOrientation(File(path), forcePortrait)
-        val (flat, detected) = detectCorners(upright.absolutePath)
+        // EXIF only here: text-direction rotation happens on the cropped
+        // page, where it is reliable, instead of rotating the whole scene.
+        val upright = bakeExif(File(path))
+        val full = detectWithConfidence(loadBitmap(upright.absolutePath, 900))
+        var flat = full.quad
+        var detected = full.detected
+        if (liveQuad != null && liveQuad.size == 8 && liveConfidence >= 0.55f &&
+            (!detected || liveConfidence > full.confidence + 0.05f)) {
+            flat = mapLiveQuad(liveQuad, liveAspect, upright.absolutePath)
+            detected = true
+        }
         var finalPath = upright.absolutePath
         if (detected && mode != "qr") {
-            finalPath = perspectiveCrop(context, upright.absolutePath, flat)
-            bakeOrientation(File(finalPath), forcePortrait)
+            val cropped = perspectiveCrop(context, upright.absolutePath, flat)
+            // perspectiveCrop returns the input path on matrix failure;
+            // never silently keep the full frame in that case.
+            if (cropped != upright.absolutePath) {
+                finalPath = cropped
+                bakeOrientation(File(finalPath), forcePortrait)
+            } else {
+                detected = false
+            }
         }
+        if (!detected) bakeOrientation(File(finalPath), forcePortrait)
         return Processed(finalPath, upright.absolutePath, flat, detected)
+    }
+
+    /** Map normalized analysis-frame quad into full-capture coordinates. */
+    private fun mapLiveQuad(quad: FloatArray, liveAspect: Float, path: String): FloatArray {
+        if (liveAspect <= 0f) return quad.copyOf()
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return quad.copyOf()
+        val captureAspect = opts.outWidth.toFloat() / opts.outHeight.toFloat()
+        // Analysis and capture share the sensor centre; the narrower field
+        // of view is centred inside the wider one.
+        return FloatArray(8) { i ->
+            val v = quad[i]
+            val mapped = if (i % 2 == 0) {
+                if (captureAspect > liveAspect)
+                    0.5f + (v - 0.5f) * (liveAspect / captureAspect) else v
+            } else {
+                if (captureAspect < liveAspect)
+                    0.5f + (v - 0.5f) * (captureAspect / liveAspect) else v
+            }
+            mapped.coerceIn(0f, 1f)
+        }
+    }
+
+    /** Bake EXIF orientation into pixels, downsampling huge captures. */
+    fun bakeExif(file: File): File {
+        try {
+            val orientation = FileInputStream(file).use { input ->
+                ExifInterface(input).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            val huge = max(opts.outWidth, opts.outHeight) > 4200
+            if (!huge && (orientation == ExifInterface.ORIENTATION_NORMAL ||
+                    orientation == ExifInterface.ORIENTATION_UNDEFINED)) return file
+            // loadBitmap downsamples to <=4200 and applies EXIF; decoding a
+            // 50MP capture at full size used to OOM and silently leave the
+            // sideways EXIF file untouched.
+            val bmp = loadBitmap(file.absolutePath, 4200)
+            FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 97, it) }
+            bmp.recycle()
+        } catch (e: Exception) { /* keep original */ }
+        return file
     }
 
     private fun mlKitTextRotation(sample: Bitmap): Int {
@@ -72,12 +146,11 @@ object ScanProcessing {
                 ExifInterface(input).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
             }
-            var bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return file
-            var changed = false
-            if (orientation != ExifInterface.ORIENTATION_NORMAL &&
-                orientation != ExifInterface.ORIENTATION_UNDEFINED) {
-                bmp = applyExifOrientation(bmp, orientation); changed = true
-            }
+            var bmp = loadBitmap(file.absolutePath, 4200)
+            // loadBitmap already baked EXIF; only text/portrait rotation
+            // remains. Always rewrite so no stale EXIF survives.
+            var changed = orientation != ExifInterface.ORIENTATION_NORMAL &&
+                orientation != ExifInterface.ORIENTATION_UNDEFINED
             val scale = 1100f / max(bmp.width, bmp.height)
             val sample = if (scale < 1f) Bitmap.createScaledBitmap(
                 bmp, max(1, (bmp.width * scale).toInt()), max(1, (bmp.height * scale).toInt()), true) else bmp

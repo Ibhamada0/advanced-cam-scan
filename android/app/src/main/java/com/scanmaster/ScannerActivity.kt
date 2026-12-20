@@ -81,6 +81,7 @@ class ScannerActivity : AppCompatActivity() {
         var path: String,
         val originalPath: String,
         val corners: FloatArray,
+        val detected: Boolean = true,
         val mode: String,
         val enhance: Boolean
     )
@@ -1022,6 +1023,11 @@ class ScannerActivity : AppCompatActivity() {
         val modeAtCapture = uiMode
         val captureModeAtCapture = captureMode
         val enhanceAtCapture = enhance
+        // Snapshot the live outline now: these corners drive the crop if
+        // full-frame re-detection misses (patterned backgrounds).
+        val liveQuadAtCapture = detectedQuad?.copyOf()
+        val liveConfAtCapture = detectedConfidence
+        val liveAspectAtCapture = analysisAspect
         capture.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 try {
@@ -1039,7 +1045,8 @@ class ScannerActivity : AppCompatActivity() {
                     // live outline. Enhance (if on) is applied on top while
                     // originalPath keeps the untouched cropped page.
                     val processed = ScanProcessing.process(
-                        this@ScannerActivity, file.absolutePath, captureModeAtCapture)
+                        this@ScannerActivity, file.absolutePath, captureModeAtCapture,
+                        liveQuadAtCapture, liveConfAtCapture, liveAspectAtCapture)
                     val finalPath = if (enhanceAtCapture) {
                         ScanProcessing.filterFile(this@ScannerActivity, processed.path, "magic")
                     } else processed.path
@@ -1047,9 +1054,14 @@ class ScannerActivity : AppCompatActivity() {
                         busy = false; progress.visibility = View.GONE
                         stableCount = 0; stableSince = 0L
                         pages.add(Page(finalPath, processed.originalPath,
-                            processed.corners, modeAtCapture, enhanceAtCapture))
+                            processed.corners, processed.detected,
+                            modeAtCapture, enhanceAtCapture))
                         refreshUi()
                         when {
+                            !processed.detected && captureModeAtCapture != "qr" -> {
+                                toast("القص التلقائي مقدرش يحدد الورقة — راجع الصفحة وعدّل الزوايا أو أعد الالتقاط")
+                                openReview(pages.size - 1)
+                            }
                             captureModeAtCapture == "id" && pages.size >= 2 ->
                                 openReview(pages.size - 1)
                             captureModeAtCapture == "id" ->
@@ -1096,7 +1108,9 @@ class ScannerActivity : AppCompatActivity() {
         if (index !in pages.indices) return
         reviewIndex = index
         reviewTitle.text = "مراجعة المسح (${index + 1} من ${pages.size})"
-        reviewImage.setImageBitmap(BitmapFactory.decodeFile(pages[index].path))
+        reviewImage.setImageBitmap(
+            try { ScanProcessing.loadBitmap(pages[index].path, 1600) }
+            catch (e: Exception) { BitmapFactory.decodeFile(pages[index].path) })
         reviewThumbs.removeAllViews()
         pages.forEachIndexed { i, page ->
             val iv = ImageView(this).apply {
@@ -1148,6 +1162,7 @@ class ScannerActivity : AppCompatActivity() {
             val corners = JSONArray()
             p.corners.forEach { corners.put(it.toDouble()) }
             obj.put("corners", corners)
+            obj.put("detected", p.detected)
             // Added fields; the old ScanModule ignores unknown JSON keys.
             obj.put("mode", p.mode)
             obj.put("enhance", p.enhance)
