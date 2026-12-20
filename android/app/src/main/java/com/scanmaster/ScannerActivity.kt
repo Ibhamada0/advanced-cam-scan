@@ -32,6 +32,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -76,6 +77,8 @@ class ScannerActivity : AppCompatActivity() {
     private var batch = false
     private var autoCapture = true
     @Volatile private var detectedQuad: FloatArray? = null
+    @Volatile private var detectedConfidence = 0f
+    @Volatile private var analysisAspect = 0.75f // rotated analysis w/h
     private var stableCount = 0
     private var lastQuad: FloatArray? = null
     private var lastAutoAt = 0L
@@ -426,6 +429,7 @@ class ScannerActivity : AppCompatActivity() {
             try {
                 val provider = future.get()
                 val preview = Preview.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_16_9)
                     .setTargetRotation(displayRotation()).build()
                     .also { it.setSurfaceProvider(previewView.surfaceProvider) }
                 imageCapture = ImageCapture.Builder()
@@ -435,6 +439,7 @@ class ScannerActivity : AppCompatActivity() {
                     .setFlashMode(if (torchOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF)
                     .build()
                 val analysis = ImageAnalysis.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_16_9)
                     .setTargetRotation(displayRotation())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
@@ -480,16 +485,29 @@ class ScannerActivity : AppCompatActivity() {
         if (now - lastAnalysisAt < 300 || busy || reviewOverlay.visibility == View.VISIBLE) return
         lastAnalysisAt = now
         try {
-            val plane = proxy.planes[0]
-            val w = proxy.width; val h = proxy.height
+            // Sample inside cropRect (what the preview actually shows) and
+            // convert YUV to RGB: grayscale threw away colour, so the white
+            // -paper mask also matched a bright laptop screen.
+            val crop = proxy.cropRect
+            val w = crop.width(); val h = crop.height()
             val step = maxOf(1, maxOf(w, h) / 480)
             val sw = w / step; val sh = h / step
             val pixels = IntArray(sw * sh)
-            val buf = plane.buffer
+            val yPlane = proxy.planes[0]; val uPlane = proxy.planes[1]; val vPlane = proxy.planes[2]
+            fun planeByte(plane: androidx.camera.core.ImageProxy.PlaneProxy, x: Int, y: Int): Int {
+                val idx = y * plane.rowStride + x * plane.pixelStride
+                return if (idx in 0 until plane.buffer.capacity())
+                    plane.buffer.get(idx).toInt() and 0xFF else 128
+            }
             for (y in 0 until sh) for (x in 0 until sw) {
-                val idx = (y * step) * plane.rowStride + (x * step) * plane.pixelStride
-                val v = if (idx < buf.capacity()) buf.get(idx).toInt() and 0xFF else 0
-                pixels[y * sw + x] = Color.rgb(v, v, v)
+                val sx = crop.left + x * step; val sy = crop.top + y * step
+                val yv = planeByte(yPlane, sx, sy)
+                val uv = planeByte(uPlane, sx / 2, sy / 2) - 128
+                val vv = planeByte(vPlane, sx / 2, sy / 2) - 128
+                val r = (yv + 1.402f * vv).toInt().coerceIn(0, 255)
+                val g = (yv - 0.344f * uv - 0.714f * vv).toInt().coerceIn(0, 255)
+                val b = (yv + 1.772f * uv).toInt().coerceIn(0, 255)
+                pixels[y * sw + x] = Color.rgb(r, g, b)
             }
             var bmp = Bitmap.createBitmap(pixels, sw, sh, Bitmap.Config.ARGB_8888)
             val rot = proxy.imageInfo.rotationDegrees
@@ -498,10 +516,16 @@ class ScannerActivity : AppCompatActivity() {
                 val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
                 bmp.recycle(); bmp = rotated
             }
-            val (rawQuad, detected) = ScanProcessing.detectCornersBitmap(bmp)
+            analysisAspect = bmp.width.toFloat() / bmp.height.toFloat()
+            val result = ScanProcessing.detectWithConfidence(bmp)
+            val rawQuad = result.quad; val detected = result.detected
+            detectedConfidence = result.confidence
             if (!detected) {
                 detectedQuad = null; stableCount = 0; lastQuad = null; needQuadReset = false
-                runOnUiThread { guideView.invalidate() }
+                runOnUiThread {
+                    guideText.text = "وجّه الكاميرا على المستند، وبعّد شوية لو الورقة أكبر من الإطار"
+                    guideView.invalidate()
+                }
                 return
             }
             // Smooth the live outline (EMA) so it glides instead of jumping
@@ -521,13 +545,46 @@ class ScannerActivity : AppCompatActivity() {
             if (needQuadReset && rawMovement > 0.08f) needQuadReset = false
             stableCount = if (prev != null && rawMovement < 0.025f) stableCount + 1 else 0
             lastQuad = quad
-            runOnUiThread { guideView.invalidate() }
-            if (autoCapture && !needQuadReset && stableCount >= 3 &&
+            val insideGuide = quadInsideGuide(quad)
+            runOnUiThread {
+                guideText.text = when {
+                    !insideGuide -> "بعّد الموبايل لحد ما المستند كله يدخل جوه الإطار"
+                    detectedConfidence < 0.62f -> "ثبّت الموبايل وحسّن الإضاءة عشان التحديد يبقى دقيق"
+                    else -> guides[mode] ?: ""
+                }
+                guideView.invalidate()
+            }
+            if (autoCapture && insideGuide && detectedConfidence >= 0.62f &&
+                !needQuadReset && stableCount >= 3 &&
                 now - lastAutoAt > 2500) {
                 lastAutoAt = now; needQuadReset = true; stableCount = 0
                 runOnUiThread { toast("ثبات المستند — التقاط تلقائي"); capture() }
             }
         } catch (e: Exception) { /* keep preview running */ }
+    }
+
+    /**
+     * Map a normalized analysis-frame point to GuideView pixels.
+     * PreviewView FILL_CENTER scales the frame to cover the view and crops
+     * the overflow; drawing normalized*width/height (the old code) stretched
+     * and shifted the green quad far from the real page.
+     */
+    private fun analysisToView(nx: Float, ny: Float, viewW: Int, viewH: Int): FloatArray {
+        val scale = maxOf(viewW.toFloat(), viewH.toFloat() * analysisAspect)
+        val dispW = scale; val dispH = scale / analysisAspect
+        val offX = (viewW - dispW) / 2f; val offY = (viewH - dispH) / 2f
+        return floatArrayOf(offX + nx * dispW, offY + ny * dispH)
+    }
+
+    private fun quadInsideGuide(q: FloatArray): Boolean {
+        val vw = guideView.width; val vh = guideView.height
+        if (vw == 0 || vh == 0) return false
+        for (i in 0 until 4) {
+            val p = analysisToView(q[i * 2], q[i * 2 + 1], vw, vh)
+            if (p[0] < vw * 0.02f || p[0] > vw * 0.98f ||
+                p[1] < vh * 0.08f || p[1] > vh * 0.70f) return false
+        }
+        return true
     }
 
     private fun toggleFlash() {
@@ -727,14 +784,14 @@ class ScannerActivity : AppCompatActivity() {
             detectedQuad?.let { q ->
                 val path = android.graphics.Path()
                 for (i in 0 until 4) {
-                    val x = q[i * 2] * width; val yy = q[i * 2 + 1] * height
-                    if (i == 0) path.moveTo(x, yy) else path.lineTo(x, yy)
+                    val p = analysisToView(q[i * 2], q[i * 2 + 1], width, height)
+                    if (i == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[0], p[1])
                 }
                 path.close()
                 canvas.drawPath(path, android.graphics.Paint().apply {
-                    color = Color.argb(60, 34, 197, 94); style = android.graphics.Paint.Style.FILL })
+                    color = if (detectedConfidence >= 0.62f) Color.argb(60, 34, 197, 94) else Color.argb(45, 245, 158, 11); style = android.graphics.Paint.Style.FILL })
                 canvas.drawPath(path, android.graphics.Paint().apply {
-                    color = Color.rgb(34, 197, 94); style = android.graphics.Paint.Style.STROKE
+                    color = if (detectedConfidence >= 0.62f) Color.rgb(34, 197, 94) else Color.rgb(245, 158, 11); style = android.graphics.Paint.Style.STROKE
                     strokeWidth = dp(4).toFloat(); isAntiAlias = true })
             }
             postInvalidateDelayed(40)

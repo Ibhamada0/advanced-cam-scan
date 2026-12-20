@@ -155,7 +155,7 @@ object DocumentDetector {
         var best: Array<FloatArray>? = null
         var bestScore = -1f
         for (cand in candidates) {
-            val s = score(cand, w, h, nms, low, blur)
+            val s = score(cand, w, h, nms, low, blur, sat)
             if (s > bestScore) { bestScore = s; best = cand }
         }
         val winner = best ?: return Result(FULL_FRAME.copyOf(), false, 0f)
@@ -165,7 +165,7 @@ object DocumentDetector {
 
         // Refine sides by fitting lines to strong edge pixels near each side.
         val refined = refine(winner, w, h, edgeMask) ?: winner
-        val refinedScore = score(refined, w, h, nms, low, blur)
+        val refinedScore = score(refined, w, h, nms, low, blur, sat)
         val chosen = if (refinedScore >= bestScore - 0.04f) refined else winner
         val confidence = max(bestScore, refinedScore)
 
@@ -186,10 +186,10 @@ object DocumentDetector {
 
     private fun score(
         quad: Array<FloatArray>, w: Int, h: Int,
-        nms: FloatArray, low: Float, gray: FloatArray
+        nms: FloatArray, low: Float, gray: FloatArray, sat: FloatArray
     ): Float {
         val area = abs(polygonArea(quad)) / (w * h).toFloat()
-        if (area < 0.10f || area > 0.995f) return -1f
+        if (area < 0.10f || area > 0.96f) return -1f
         val sides = FloatArray(4) { dist(quad[it], quad[(it + 1) % 4]) }
         val diag = hypot(w.toFloat(), h.toFloat())
         if (sides.any { it < diag * 0.14f }) return -1f
@@ -231,9 +231,31 @@ object DocumentDetector {
             else -> 0.45f
         }
         val areaScore = when {
-            area in 0.28f..0.93f -> 1f
-            area in 0.18f..0.97f -> 0.75f
-            else -> 0.45f
+            area in 0.25f..0.85f -> 1f
+            area in 0.18f..0.92f -> 0.72f
+            else -> 0.38f
+        }
+        // Prefer a page near the frame centre/guide over a bright object
+        // (e.g. a laptop screen) occupying the top of the frame.
+        val centroidX = quad.sumOf { it[0].toDouble() }.toFloat() / 4f / w
+        val centroidY = quad.sumOf { it[1].toDouble() }.toFloat() / 4f / h
+        val centreDist = hypot(centroidX - 0.5f, centroidY - 0.46f)
+        val centreScore = (1f - centreDist / 0.62f).coerceIn(0f, 1f)
+        // Paper is usually bright and low-saturation; a lit colour screen
+        // is highly saturated inside. Mild weight so coloured covers pass.
+        var satSum = 0f; var satCount = 0; var brightSum = 0f
+        for (i in 0 until 14) for (j in 0 until 14) {
+            val pt = quadPoint(quad, (i + 0.5f) / 14f, (j + 0.5f) / 14f)
+            val x = pt[0].toInt(); val y = pt[1].toInt()
+            if (x in 0 until w && y in 0 until h) {
+                satSum += sat[y * w + x]; brightSum += gray[y * w + x]; satCount++
+            }
+        }
+        val paperScore = if (satCount == 0) 0.5f else {
+            val meanSat = satSum / satCount
+            val meanBright = brightSum / satCount
+            (0.65f * (1f - (meanSat / 130f).coerceIn(0f, 1f)) +
+                0.35f * ((meanBright - 70f) / 130f).coerceIn(0f, 1f))
         }
         // Edge support: strong gradients should hug the whole perimeter.
         var supported = 0; var samples = 0; var magSum = 0f
@@ -269,8 +291,9 @@ object DocumentDetector {
         }
         val framePenalty = if (touching >= 7 && area > 0.94f) 0.22f else 0f
 
-        return (0.34f * edgeScore + 0.18f * contrastScore + 0.16f * angleScore +
-            0.12f * oppScore + 0.10f * areaScore + 0.10f * aspectScore - framePenalty)
+        return (0.30f * edgeScore + 0.14f * contrastScore + 0.13f * angleScore +
+            0.10f * oppScore + 0.09f * areaScore + 0.08f * aspectScore +
+            0.08f * centreScore + 0.08f * paperScore - framePenalty)
             .coerceIn(0f, 1f)
     }
 

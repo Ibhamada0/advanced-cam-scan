@@ -232,6 +232,13 @@ object ScanProcessing {
         return result.quad to result.detected
     }
 
+    /** Same detection with confidence; consumes/recycles [full]. */
+    fun detectWithConfidence(full: Bitmap): DocumentDetector.Result {
+        val result = DocumentDetector.detect(full)
+        full.recycle()
+        return result
+    }
+
     fun perspectiveCrop(context: Context, path: String, flat: FloatArray): String {
         val src = loadBitmap(path, 4200)
         val w = src.width.toFloat(); val h = src.height.toFloat()
