@@ -110,6 +110,26 @@ android {
             keyPassword 'android'
         }
     }
+    packaging {
+        jniLibs {
+            // llama.rn prebuilt variants we do not ship (see
+            // rnllamaVariants in gradle.properties): CPU-only
+            // inference, no Hexagon/OpenCL path.
+            excludes += [
+                "lib/arm64-v8a/librnllama_v8_2.so",
+                "lib/arm64-v8a/librnllama_v8_2_dotprod.so",
+                "lib/arm64-v8a/librnllama_v8_2_i8mm.so",
+                "lib/arm64-v8a/librnllama_v8_2_dotprod_i8mm_hexagon_opencl.so",
+                "lib/arm64-v8a/librnllama_jni_v8_2.so",
+                "lib/arm64-v8a/librnllama_jni_v8_2_dotprod.so",
+                "lib/arm64-v8a/librnllama_jni_v8_2_i8mm.so",
+                "lib/arm64-v8a/librnllama_jni_v8_2_dotprod_i8mm_hexagon_opencl.so",
+            ]
+        }
+        resources {
+            excludes += ["assets/ggml-hexagon/**"]
+        }
+    }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
