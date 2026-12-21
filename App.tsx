@@ -51,7 +51,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.10.1';
+const APP_VERSION = '4.10.2';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -459,6 +459,7 @@ export default function App() {
   const [folders, setFolders] = useState<string[]>(DEFAULT_FOLDERS);
   const [screen, setScreen] = useState<Screen>('home');
   const [query, setQuery] = useState('');
+  const [settingsQuery, setSettingsQuery] = useState('');
   const [folder, setFolder] = useState('الكل');
   const [sortNew, setSortNew] = useState(true);
   const [grid, setGrid] = useState(false);
@@ -2359,12 +2360,82 @@ export default function App() {
     </Pressable>
   );
 
-  const renderSettings = () => (
-    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 130}}>
+  const SettingsSection = ({icon, title, sub, status}: any) => (
+    <View style={{flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 24, marginBottom: 11, paddingHorizontal: 2}}>
+      <View style={{width: 42, height: 42, borderRadius: 14, backgroundColor: t.primary, alignItems: 'center', justifyContent: 'center'}}>
+        <Icon name={icon} size={21} color="#fff" />
+      </View>
+      <View style={{flex: 1}}>
+        <Text style={{color: t.text, fontSize: 18, fontWeight: '900', lineHeight: 24}}>{title}</Text>
+        <Text style={{color: t.sub, fontSize: 12.5, lineHeight: 18}}>{sub}</Text>
+      </View>
+      {status ? (
+        <View style={{backgroundColor: t.soft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 118}}>
+          <Text numberOfLines={1} style={{color: t.primaryDark, fontSize: 11.5, fontWeight: '900'}}>{status}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const renderSettings = () => {
+    const sq = settingsQuery.trim().toLowerCase();
+    const match = (keywords: string) => !sq || keywords.toLowerCase().includes(sq);
+    const anyMatch = [
+      'المظهر الثيم ليلي فاتح لون theme dark light appearance',
+      'المسح القص ذكاء اصطناعي نماذج docaligner ai crop scan تحسين',
+      'فهم بصري ذكي نموذج حزمة تنزيل vision lfm تلخيص ترجمة',
+      'ocr لغة استخراج نص عربي إنجليزي',
+      'تصدير pdf جودة مقاس علامة مائية بحث بسيط export',
+      'تخزين مزامنة webdav inbox مجلد شبكة سكانر escl airscan حفظ',
+      'أمان خصوصية قفل رقم سري pin privacy security',
+      'تحديثات حول التطبيق إصدار update about version',
+    ].some(match);
+    return (
+    <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 16, paddingBottom: 140}} keyboardShouldPersistTaps="handled">
       <View style={s.screenHero}>
         <Text style={s.screenHeroTitle}>الإعدادات</Text>
-        <Text style={s.screenHeroSub}>Advanced Cam Scan — نسخة محلية بدون حساب</Text>
+        <Text style={s.screenHeroSub}>كل خيارات Advanced Cam Scan منظمة في أقسام واضحة — محلي بدون حساب</Text>
       </View>
+      <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: t.card,
+        borderWidth: 1, borderColor: t.line, borderRadius: 18, paddingHorizontal: 14, minHeight: 54}}>
+        <Icon name="search" size={20} color={t.sub} />
+        <TextInput value={settingsQuery} onChangeText={setSettingsQuery}
+          placeholder="ابحث في الإعدادات… مثال: ثيم، OCR، WebDAV"
+          placeholderTextColor={t.sub}
+          style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '700', paddingVertical: 12, textAlign: 'right'}} />
+        {settingsQuery ? (
+          <Pressable onPress={() => setSettingsQuery('')} hitSlop={10}
+            style={{width: 32, height: 32, borderRadius: 16, backgroundColor: t.soft, alignItems: 'center', justifyContent: 'center'}}>
+            <Icon name="x" size={16} color={t.text} />
+          </Pressable>
+        ) : null}
+      </View>
+      {!sq ? (
+        <View style={[s.infoCard, {marginTop: 14}]}>
+          <Text style={s.infoTitle}>ملخص سريع</Text>
+          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 11}}>
+            <Chip label={`المظهر: ${appearance === 'dark' ? 'ليلي' : appearance === 'light' ? 'فاتح' : 'حسب الجهاز'}`} active onPress={() => setSettingsQuery('المظهر')} />
+            <Chip label={`القص: ${aiMode === 'auto' ? 'تلقائي ذكي' : aiMode === 'fast' ? 'سريع' : aiMode === 'balanced' ? 'متوازن' : 'أقصى دقة'}`} active onPress={() => setSettingsQuery('القص')} />
+            <Chip label={`OCR: ${OCR_LANGS.find(l => l.key === ocrLang)?.label || ocrLang}`} active onPress={() => setSettingsQuery('OCR')} />
+            <Chip label={vision?.installed ? (vision.enabled ? 'الفهم البصري: مفعّل' : 'الفهم البصري: منزّل') : 'الفهم البصري: غير منزّل'} active={!!vision?.enabled} onPress={() => setSettingsQuery('بصري')} />
+            <Chip label={searchablePdf ? 'PDF قابل للبحث: مفعّل' : 'PDF قابل للبحث: متوقف'} active={searchablePdf} onPress={() => setSettingsQuery('PDF')} />
+            <Chip label={pinHash ? 'القفل: مفعّل' : 'القفل: متوقف'} active={!!pinHash} onPress={() => setSettingsQuery('قفل')} />
+          </View>
+          <Text style={[s.infoText, {marginTop: 10}]}>اضغط أي حالة للانتقال لقسمها، أو ابحث بالاسم.</Text>
+        </View>
+      ) : null}
+      {!anyMatch ? (
+        <View style={[s.infoCard, {marginTop: 18, alignItems: 'center', paddingVertical: 28}]}>
+          <Icon name="search" size={34} color={t.sub} />
+          <Text style={[s.infoTitle, {marginTop: 12, textAlign: 'center'}]}>لا توجد إعدادات مطابقة</Text>
+          <Text style={[s.infoText, {textAlign: 'center'}]}>جرّب كلمة أخرى مثل: ثيم، قص، OCR، PDF، WebDAV، قفل.</Text>
+          <Pressable style={[s.ghostBtn, {marginTop: 14, paddingHorizontal: 22}]} onPress={() => setSettingsQuery('')}>
+            <Text style={{color: t.text, fontWeight: '900'}}>عرض كل الإعدادات</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      <View style={{display: match('المظهر الثيم ليلي فاتح لون theme dark light appearance') ? 'flex' : 'none'}}>
+        <SettingsSection icon="sun" title="المظهر والثيم" sub="الوضع الفاتح والليلي ولون التطبيق" status={appearance === 'dark' ? 'ليلي' : appearance === 'light' ? 'فاتح' : 'حسب الجهاز'} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>المظهر</Text>
         <Text style={s.infoText}>الوضع منفصل عن لون الثيم: تغيير اللون لا يفعّل الليلي أبدًا.</Text>
@@ -2403,6 +2474,9 @@ export default function App() {
         </View>
       </View>
       <SettingRow icon="moon" title="الوضع الليلي" sub="مفتاح سريع — لا يتأثر بتغيير لون الثيم" value={darkMode} onToggle={toggleDark} />
+      </View>
+      <View style={{display: match('المسح القص ذكاء اصطناعي نماذج docaligner ai crop scan تحسين') ? 'flex' : 'none'}}>
+        <SettingsSection icon="scan" title="المسح والقص والذكاء الاصطناعي" sub="نماذج تحديد الزوايا والقص الأوتوماتيك وفك الانحناء" status={aiMode === 'auto' ? 'تلقائي ذكي' : aiMode} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>نماذج الذكاء الاصطناعي</Text>
         <Text style={s.infoText}>ثلاثة نماذج DocAligner تعمل أوفلاين بالكامل داخل التطبيق، كل نموذج لمهمته: LCNet100 السريع (2.4MB) للتحديد الحي، FastViT-T8 المتوازن (3.6MB)، وFastViT-SA24 الأقوى (25MB) للقص النهائي بعد الالتقاط والاستيراد، مع محرك كلاسيكي احتياطي عند ضعف الثقة. وفك انحناء صفحات الكتاب والمستندات بنموذج AADD أوفلاين (حوالي 7.6MB، مع UVDoc احتياطي) من مود الكتاب أو زر «فك انحناء» في المراجعة والتحرير.</Text>
@@ -2421,6 +2495,9 @@ export default function App() {
             : 'أقصى دقة: SA24 الأقوى للتحديد الحي والقص معًا — أثقل على البطارية.'}
         </Text>
       </View>
+      </View>
+      <View style={{display: match('فهم بصري ذكي نموذج حزمة تنزيل vision lfm تلخيص ترجمة') ? 'flex' : 'none'}}>
+        <SettingsSection icon="eye" title="الفهم البصري الذكي" sub="حزمة اختيارية لفهم الصفحة والتلخيص والترجمة" status={vision?.installed ? (vision.enabled ? 'مفعّل' : 'منزّل') : 'غير منزّل'} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>فهم بصري ذكي (اختياري)</Text>
         <Text style={s.infoText}>
@@ -2482,6 +2559,9 @@ export default function App() {
           LFM Open License v1.0 من Liquid AI، والمحرك llama.rn بترخيص MIT.
         </Text>
       </View>
+      </View>
+      <View style={{display: match('ocr لغة استخراج نص عربي إنجليزي') ? 'flex' : 'none'}}>
+        <SettingsSection icon="text" title="OCR واللغة" sub="لغة استخراج النص من الصفحات أوفلاين" status={OCR_LANGS.find(l => l.key === ocrLang)?.label} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>لغة استخراج النص OCR</Text>
         <Text style={s.infoText}>عربي وإنجليزي بنموذج PP-OCRv5 الذكي أوفلاين على الجهاز بدون إنترنت.</Text>
@@ -2491,8 +2571,14 @@ export default function App() {
           ))}
         </View>
       </View>
+      </View>
+      <View style={{display: match('المسح القص ذكاء اصطناعي نماذج docaligner ai crop scan تحسين') ? 'flex' : 'none'}}>
+        <SettingsSection icon="wand" title="تحسين الصور" sub="تحسين خفيف اختياري — الأصل محفوظ افتراضيًا" status={autoEnhance || autoEnhanceScanned ? 'مفعّل' : 'الأصل'} />
       <SettingRow icon="wand" title="تحسين خفيف للصور المستوردة" sub="اختياري — الافتراضي حفظ الأصل كما هو بدون تعديل" value={autoEnhance} onToggle={() => setAutoEnhance(v => !v)} />
       <SettingRow icon="scan" title="تحسين خفيف بعد المسح" sub="اختياري — الافتراضي حفظ المسح الأصلي بجودته الكاملة" value={autoEnhanceScanned} onToggle={() => setAutoEnhanceScanned(v => !v)} />
+      </View>
+      <View style={{display: match('تصدير pdf جودة مقاس علامة مائية بحث بسيط export') ? 'flex' : 'none'}}>
+        <SettingsSection icon="file" title="التصدير وPDF" sub="المقاس والجودة والعلامة المائية وPDF القابل للبحث" status={defaultPageSize} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>إعدادات التصدير الافتراضية</Text>
         <Text style={s.infoText}>مقاس الصفحة</Text>
@@ -2521,6 +2607,9 @@ export default function App() {
       </View>
       <SettingRow icon="text" title="PDF قابل للبحث افتراضيًا" sub="طبقة نص OCR فوق الصورة عند التصدير والمشاركة" value={searchablePdf} onToggle={() => setSearchablePdf(v => !v)} />
       <SettingRow icon="scan" title="وضع المسح البسيط" sub="زر لمسة واحدة في الرئيسية: صوّر واحفظ PDF قابلًا للبحث" value={simpleMode} onToggle={() => setSimpleMode(v => !v)} />
+      </View>
+      <View style={{display: match('تخزين مزامنة webdav inbox مجلد شبكة سكانر escl airscan حفظ') ? 'flex' : 'none'}}>
+        <SettingsSection icon="folder" title="التخزين والمزامنة والشبكة" sub="WebDAV ومجلد الحفظ/Inbox والسكانر الشبكي" status={davUrl || folderName ? 'مهيأ' : 'غير مهيأ'} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>المزامنة والحفظ التلقائي</Text>
         <Text style={s.infoText}>
@@ -2548,6 +2637,9 @@ export default function App() {
       </View>
       <SettingRow icon="share" title="رفع تلقائي إلى WebDAV عند الحفظ" sub="يرفع PDF القابل للبحث بعد حفظ أي مستند جديد" value={webDavAuto} onToggle={() => setWebDavAuto(v => !v)} />
       <SettingRow icon="folder" title="حفظ تلقائي في المجلد عند الحفظ" sub="يحفظ نسخة PDF في مجلد الحفظ/Inbox المختار" value={autoSaveFolder} onToggle={() => setAutoSaveFolder(v => !v)} />
+      </View>
+      <View style={{display: match('أمان خصوصية قفل رقم سري pin privacy security') ? 'flex' : 'none'}}>
+        <SettingsSection icon="shield" title="الأمان والخصوصية" sub="قفل التطبيق وحماية مستنداتك على الجهاز" status={pinHash ? 'القفل مفعّل' : 'بدون قفل'} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>قفل التطبيق برقم سري</Text>
         <Text style={s.infoText}>قفل بسيط داخل التطبيق. اكتب 4 أرقام أو أكثر ثم فعّل، أو اتركه فارغًا واضغط إلغاء القفل.</Text>
@@ -2565,6 +2657,17 @@ export default function App() {
           </Pressable>
         </View>
       </View>
+      </View>
+      <View style={{display: match('تحديثات حول التطبيق إصدار update about version') ? 'flex' : 'none'}}>
+        <SettingsSection icon="info" title="التحديثات وحول التطبيق" sub="الإصدار الحالي والتحقق من التحديثات ومعلومات المطور" status={APP_VERSION} />
+        <Pressable style={s.settingRow} onPress={() => checkForUpdates(true)}>
+          <View style={[s.toolIcon, {backgroundColor: t.soft}]}><Icon name="download" size={21} color={t.primaryDark} /></View>
+          <View style={{flex: 1}}>
+            <Text style={s.folderName}>التحقق من التحديثات</Text>
+            <Text style={s.docMeta}>الإصدار الحالي {APP_VERSION} — يتحقق من GitHub الرسمي</Text>
+          </View>
+          <Icon name="refresh" size={18} color={t.sub} />
+        </Pressable>
       <Pressable style={s.settingRow} onPress={() => setScreen('about')}>
         <View style={[s.toolIcon, {backgroundColor: t.soft}]}><Icon name="info" size={21} color={t.primaryDark} /></View>
         <View style={{flex: 1}}>
@@ -2584,10 +2687,12 @@ export default function App() {
       </View>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>الخصوصية</Text>
-        <Text style={s.infoText}>كل مستنداتك محفوظة على جهازك فقط. لا حساب ولا رفع سحابي.</Text>
+        <Text style={s.infoText}>كل مستنداتك محفوظة على جهازك فقط. لا حساب ولا رفع سحابي، ولا صور تُرفع لأي خادم إلا بمزامنة تفعّلها بنفسك.</Text>
+      </View>
       </View>
     </ScrollView>
-  );
+    );
+  };
 
   const renderAbout = () => (
     <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 18, paddingBottom: 130}}>
@@ -2654,6 +2759,15 @@ export default function App() {
           البيانات والأسئلة، أوفلاين بالكامل على arm64 بمحرك llama.rn (MIT) المبني على
           llama.cpp (MIT). ترخيص النموذج: LFM Open License v1.0 من Liquid AI. النموذج صغير
           وممكن يغلط في الأرقام — راجعها ضد OCR أو الأصل.
+        </Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>جديد في 4.10.2</Text>
+        <Text style={s.infoText}>
+          قائمة الإعدادات اتنظمت احترافيًا في أقسام واضحة بأيقونات وحالة كل قسم:
+          المظهر والثيم، المسح والقص والذكاء الاصطناعي، الفهم البصري، OCR واللغة،
+          التصدير وPDF، التخزين والمزامنة والشبكة، الأمان والخصوصية، والتحديثات وحول
+          التطبيق — مع بحث داخل الإعدادات وملخص سريع للحالات، وبدون إخفاء أو تعطيل أي خيار.
         </Text>
       </View>
       <View style={s.infoCard}>
