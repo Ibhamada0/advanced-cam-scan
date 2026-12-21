@@ -2824,10 +2824,10 @@ export default function App() {
 
   const renderReview = () => {
     const pg = camPages[camSel];
-    const reviewTools: {icon: string; label: string; danger?: boolean; action: () => void}[] = [
-      {icon: 'camera', label: 'إعادة التقاط', action: () => openCamera(camMode, undefined, false, {reviewReturn: {kind: 'retake', index: camSel}})},
-      {icon: 'rotateR', label: 'تدوير', action: rotateReviewPage},
-      {icon: 'crop', label: 'تعديل القص', action: async () => {
+    const reviewTools: {icon: string; label: string; group: string; danger?: boolean; action: () => void}[] = [
+      {icon: 'camera', label: 'إعادة التقاط', group: 'تحرير الصفحة', action: () => openCamera(camMode, undefined, false, {reviewReturn: {kind: 'retake', index: camSel}})},
+      {icon: 'rotateR', label: 'تدوير', group: 'تحرير الصفحة', action: rotateReviewPage},
+      {icon: 'crop', label: 'تعديل القص', group: 'تحرير الصفحة', action: async () => {
         if (pg?.corners?.length === 8) {
           setCorners([[pg.corners[0],pg.corners[1]],[pg.corners[2],pg.corners[3]],[pg.corners[4],pg.corners[5]],[pg.corners[6],pg.corners[7]]]);
         } else if (pg) {
@@ -2839,7 +2839,7 @@ export default function App() {
         }
         setCamCrop(true);
       }},
-      {icon: 'wand', label: 'فك انحناء', action: async () => {
+      {icon: 'wand', label: 'فك انحناء', group: 'تحرير الصفحة', action: async () => {
         if (!pg || camBusy) return;
         setCamBusy(true);
         try {
@@ -2850,11 +2850,32 @@ export default function App() {
         } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
         finally { setCamBusy(false); }
       }},
-      {icon: 'text', label: 'استخراج نص', action: ocrReviewPage},
-      {icon: 'signature', label: 'توقيع', action: () => { setDrawTarget('review'); setStrokes([]); setDrawMode('signature'); }},
-      {icon: 'layers', label: 'علامة مائية', action: () => { setDrawTarget('review'); setWatermarkText(defaultWatermark); setShowWatermark(true); }},
-      {icon: 'grid', label: 'إدارة الصفحات', action: () => setShowManagePages(true)},
-      {icon: 'trash', label: 'حذف صفحة', danger: true, action: () => deleteReviewPage(camSel)},
+      {icon: 'text', label: 'استخراج نص', group: 'نص وتوقيع', action: ocrReviewPage},
+      {icon: 'signature', label: 'توقيع', group: 'نص وتوقيع', action: () => { setDrawTarget('review'); setStrokes([]); setDrawMode('signature'); }},
+      {icon: 'layers', label: 'علامة مائية', group: 'نص وتوقيع', action: () => { setDrawTarget('review'); setWatermarkText(defaultWatermark); setShowWatermark(true); }},
+      {icon: 'grid', label: 'إدارة الصفحات', group: 'الصفحات', action: () => setShowManagePages(true)},
+      {icon: 'trash', label: 'حذف صفحة', group: 'الصفحات', danger: true, action: () => deleteReviewPage(camSel)},
+      {icon: 'wand', label: 'تحسين ذكي', group: 'تحرير الصفحة', action: () => applyReviewFilter('magic')},
+      {icon: 'flip', label: 'قلب أفقي', group: 'تحرير الصفحة', action: async () => {
+        if (!pg || camBusy) return; setCamBusy(true);
+        try {
+          const base: string = await Native.transformImage(pg.basePath || pg.path, 0, true, false, 0, 0, 0, 0);
+          const updated = await applyReviewFilterTo({...pg, basePath: base}, pg.filter || 'original');
+          setCamPages(prev => prev.map((x, i) => i === camSel ? updated : x));
+        } catch (e) { showToast('تعذر القلب — الصفحة كما هي'); }
+        finally { setCamBusy(false); }
+      }},
+      {icon: 'copy', label: 'تكرار صفحة', group: 'الصفحات', action: () => {
+        if (!pg) return;
+        setCamPages(prev => [...prev.slice(0, camSel + 1), {...pg}, ...prev.slice(camSel + 1)]);
+        showToast('اتكررت الصفحة');
+      }},
+      {icon: 'share', label: 'مشاركة JPG', group: 'تصدير', action: () => { if (pg) Native.shareFile(pg.path, 'image/jpeg').catch(() => {}); }},
+      {icon: 'download', label: 'حفظ بالمعرض', group: 'تصدير', action: async () => {
+        if (!pg) return;
+        try { await Native.saveToGallery(pg.path); showToast('حُفظت الصورة في المعرض'); }
+        catch (e: any) { Alert.alert('تعذر الحفظ', String(e?.message || e)); }
+      }},
     ];
     return (
       <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -2896,8 +2917,11 @@ export default function App() {
           </View>
 
           {pg ? (
-            <View style={[s.editImageWrap, {flex: 0, height: Math.max(280, H * 0.40), marginVertical: 0}]}>
+            <View style={[s.editImageWrap, {flex: 0, height: Math.max(320, H * 0.46), marginVertical: 0}]}>
               <Image source={{uri: 'file://' + pg.path}} style={s.editImage} resizeMode="contain" />
+              <View pointerEvents="none" style={{position: 'absolute', top: 10, start: 10, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5}}>
+                <Text style={{color: '#fff', fontWeight: '900', fontSize: 12}}>صفحة {camSel + 1} من {camPages.length}</Text>
+              </View>
               {camBusy ? (
                 <View style={{position: 'absolute', top: 0, start: 0, end: 0, bottom: 0,
                   backgroundColor: 'rgba(0,0,0,0.30)', alignItems: 'center', justifyContent: 'center'}}>
@@ -2963,12 +2987,17 @@ export default function App() {
             </ScrollView>
           ) : null}
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{paddingHorizontal: 10, paddingTop: 8}}>
-            {reviewTools.map(tool => (
-              <ToolBtn key={tool.label} icon={tool.icon} label={tool.label} danger={tool.danger} onPress={tool.action} />
-            ))}
-          </ScrollView>
+          {['تحرير الصفحة', 'نص وتوقيع', 'الصفحات', 'تصدير'].map(group => (
+            <View key={group}>
+              <Text style={[s.sectionTitle, {fontSize: 15, paddingHorizontal: 16, paddingTop: 12}]}>{group}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{paddingHorizontal: 10, paddingTop: 6}}>
+                {reviewTools.filter(tool => tool.group === group).map(tool => (
+                  <ToolBtn key={tool.label} icon={tool.icon} label={tool.label} danger={tool.danger} onPress={tool.action} />
+                ))}
+              </ScrollView>
+            </View>
+          ))}
         </ScrollView>
 
         <View style={{paddingHorizontal: 16, paddingBottom: 18, paddingTop: 8,
