@@ -11,7 +11,9 @@ import {
   stopVision, visionStatus,
 } from './vision';
 
+// الواجهة عربية RTL دائمًا بغض النظر عن لغة الجهاز، حتى لا تنقلب القوائم
 I18nManager.allowRTL(true);
+I18nManager.forceRTL(true);
 
 // خط Tajawal الاحترافي مضمّن داخل التطبيق (assets/fonts) — يطبق على كل النصوص
 function fontForWeight(weight: any): string {
@@ -26,7 +28,7 @@ const Text = (props: any) => {
   return (
     <RNText
       {...props}
-      style={[{fontFamily: fontForWeight(flat.fontWeight)}, props.style, {fontWeight: 'normal'}]}
+      style={[{fontFamily: fontForWeight(flat.fontWeight), writingDirection: 'rtl'}, props.style, {fontWeight: 'normal'}]}
     />
   );
 };
@@ -35,7 +37,7 @@ const TextInput = (props: any) => {
   return (
     <RNTextInput
       {...props}
-      style={[{fontFamily: fontForWeight(flat.fontWeight || '500')}, props.style, {fontWeight: 'normal'}]}
+      style={[{fontFamily: fontForWeight(flat.fontWeight || '500'), writingDirection: 'rtl'}, props.style, {fontWeight: 'normal'}]}
     />
   );
 };
@@ -51,7 +53,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.10.2';
+const APP_VERSION = '4.10.3';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -174,6 +176,7 @@ function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; siz
     x: (<Path d="M6 6l12 12M18 6L6 18" />),
     check: (<Path d="M4 12.5l5 5L20 6.5" />),
     back: (<Path d="M9 5l7 7-7 7" />),
+    forward: (<Path d="M15 5l-7 7 7 7" />),
     star: (<Path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z" />),
     rotateL: (<><Path d="M4 10a8 8 0 1 1-1 6" /><Path d="M3 4v6h6" /></>),
     rotateR: (<><Path d="M20 10a8 8 0 1 0 1 6" /><Path d="M21 4v6h-6" /></>),
@@ -2300,7 +2303,7 @@ export default function App() {
             <Text style={s.folderName} numberOfLines={1}>{title}</Text>
             <Text style={s.docMeta} numberOfLines={1}>{sub2}</Text>
           </View>
-          <Icon name="back" size={18} color={t.sub} />
+          <Icon name="forward" size={18} color={t.sub} />
         </Pressable>
       ))}
       <SettingRow icon="moon" title="الوضع الليلي" sub="منفصل عن لون الثيم" value={darkMode} onToggle={toggleDark} />
@@ -2324,7 +2327,7 @@ export default function App() {
               <Text style={s.folderName}>{f}</Text>
               <Text style={s.docMeta}>{count} مستند</Text>
             </View>
-            <Icon name="back" size={18} color={t.sub} />
+            <Icon name="forward" size={18} color={t.sub} />
           </Pressable>
         );
       })}
@@ -2366,8 +2369,8 @@ export default function App() {
         <Icon name={icon} size={21} color="#fff" />
       </View>
       <View style={{flex: 1}}>
-        <Text style={{color: t.text, fontSize: 18, fontWeight: '900', lineHeight: 24}}>{title}</Text>
-        <Text style={{color: t.sub, fontSize: 12.5, lineHeight: 18}}>{sub}</Text>
+        <Text style={{color: t.text, fontSize: 18, fontWeight: '900', lineHeight: 24, textAlign: 'right'}}>{title}</Text>
+        <Text style={{color: t.sub, fontSize: 12.5, lineHeight: 18, textAlign: 'right'}}>{sub}</Text>
       </View>
       {status ? (
         <View style={{backgroundColor: t.soft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, maxWidth: 118}}>
@@ -2674,7 +2677,7 @@ export default function App() {
           <Text style={s.folderName}>حول التطبيق</Text>
           <Text style={s.docMeta}>Advanced Cam Scan • IBHAMADA</Text>
         </View>
-        <Icon name="back" size={18} color={t.sub} />
+        <Icon name="forward" size={18} color={t.sub} />
       </Pressable>
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>عن المسح الذكي</Text>
@@ -2762,12 +2765,12 @@ export default function App() {
         </Text>
       </View>
       <View style={s.infoCard}>
-        <Text style={s.infoTitle}>جديد في 4.10.2</Text>
+        <Text style={s.infoTitle}>جديد في 4.10.3</Text>
         <Text style={s.infoText}>
-          قائمة الإعدادات اتنظمت احترافيًا في أقسام واضحة بأيقونات وحالة كل قسم:
-          المظهر والثيم، المسح والقص والذكاء الاصطناعي، الفهم البصري، OCR واللغة،
-          التصدير وPDF، التخزين والمزامنة والشبكة، الأمان والخصوصية، والتحديثات وحول
-          التطبيق — مع بحث داخل الإعدادات وملخص سريع للحالات، وبدون إخفاء أو تعطيل أي خيار.
+          اتجاه RTL بقى مفروضًا على التطبيق كله بغض النظر عن لغة الجهاز: القوائم
+          والرئيسية والإعدادات والقوائم المنبثقة تبدأ من اليمين، وأسهم صفوف القوائم
+          تشير لاتجاه التقدم الصحيح، والقوائم الأفقية تبدأ من اليمين. تنظيم الإعدادات
+          الاحترافي وإصلاحات قص الشاشة الرئيسية زي ما هي.
         </Text>
       </View>
       <View style={s.infoCard}>
@@ -3586,7 +3589,7 @@ export default function App() {
                     <Text style={[s.sheetRowText]} numberOfLines={1}>{doc.title}</Text>
                     <Text style={s.docMeta}>{doc.pages.length} صفحة • {fmtDate(doc.updatedAt)}</Text>
                   </View>
-                  <Icon name="back" size={17} color={t.sub} />
+                  <Icon name="forward" size={17} color={t.sub} />
                 </Pressable>
               ))}
             </ScrollView>
@@ -4782,7 +4785,7 @@ export default function App() {
                       <Text style={s.folderName} numberOfLines={1}>{sc.name}</Text>
                       <Text style={s.docMeta} numberOfLines={1}>{sc.baseUrl}</Text>
                     </View>
-                    <Icon name="back" size={18} color={t.sub} />
+                    <Icon name="forward" size={18} color={t.sub} />
                   </Pressable>
                 ))}
                 <Text style={[s.infoText, {marginTop: 16}]}>أو عنوان يدوي</Text>
@@ -4981,7 +4984,7 @@ function styles(t: Theme) {
     statLbl: {color: t.onHeader, fontSize: 12, lineHeight: 18, marginTop: 1, textAlign: 'center'},
     statDivider: {width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.22)'},
     chipsBar: {flexGrow: 0, marginTop: 12},
-    chipsContent: {paddingHorizontal: 16, gap: 8},
+    chipsContent: {paddingHorizontal: 16, gap: 8, direction: 'rtl'},
     chip: {paddingHorizontal: 17, paddingVertical: 9, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 6, shadowOffset: {width: 0, height: 2}, elevation: 1},
     chipText: {color: t.text, fontSize: 13.5, fontWeight: '700', lineHeight: 19},
     toolbar: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4},
@@ -5027,7 +5030,7 @@ function styles(t: Theme) {
     toolLabel: {color: t.text, fontSize: 12, fontWeight: '700', marginTop: 6},
     editImageWrap: {flex: 1, marginHorizontal: 16, marginVertical: 8, borderRadius: 24, overflow: 'hidden', backgroundColor: t.card, borderWidth: 1, borderColor: t.line, shadowColor: '#0B1F1A', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: {width: 0, height: 7}, elevation: 5},
     editImage: {flex: 1, width: '100%'},
-    filterRow: {paddingHorizontal: 14, gap: 10, paddingVertical: 8},
+    filterRow: {paddingHorizontal: 14, gap: 10, paddingVertical: 8, direction: 'rtl'},
     filterCard: {alignItems: 'center', width: 84},
     filterThumb: {width: 84, height: 84, borderRadius: 15, backgroundColor: t.chip, borderWidth: 2, borderColor: t.line},
     filterLabel: {color: t.text, fontSize: 13, fontWeight: '800', marginTop: 7},
@@ -5044,13 +5047,13 @@ function styles(t: Theme) {
     busyText: {color: t.text, fontSize: 15, fontWeight: '800'},
     toast: {position: 'absolute', bottom: 132, alignSelf: 'center', backgroundColor: t.header, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11, zIndex: 60},
     toastText: {color: '#fff', fontSize: 13.5, fontWeight: '700'},
-    sheetBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', justifyContent: 'flex-end'},
+    sheetBackdrop: {flex: 1, direction: 'rtl', backgroundColor: 'rgba(4,20,17,0.45)', justifyContent: 'flex-end'},
     sheet: {backgroundColor: t.card, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 20, paddingBottom: 30},
     sheetHandle: {width: 44, height: 5, borderRadius: 3, backgroundColor: t.line, alignSelf: 'center', marginBottom: 14},
     sheetTitle: {color: t.text, fontSize: 17, fontWeight: '900', marginBottom: 10, textAlign: 'right'},
     sheetRow: {flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line},
     sheetRowText: {flex: 1, color: t.text, fontSize: 15, fontWeight: '700', textAlign: 'right'},
-    modalBackdrop: {flex: 1, backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', padding: 22},
+    modalBackdrop: {flex: 1, direction: 'rtl', backgroundColor: 'rgba(4,20,17,0.45)', alignItems: 'center', justifyContent: 'center', padding: 22},
     modalCard: {width: '100%', backgroundColor: t.card, borderRadius: 26, padding: 20},
     modalTitle: {color: t.text, fontSize: 17, fontWeight: '900', textAlign: 'right'},
     modalInput: {backgroundColor: t.chip, borderRadius: 14, paddingHorizontal: 14, height: 52, color: t.text, fontSize: 15, textAlign: 'right', marginTop: 14},
@@ -5080,7 +5083,7 @@ function styles(t: Theme) {
     docActionsScroll: {flexGrow: 0, backgroundColor: t.card, borderTopLeftRadius: 24, borderTopRightRadius: 24,
       borderTopWidth: 1, borderTopColor: t.line, shadowColor: '#000', shadowOpacity: 0.10,
       shadowRadius: 14, shadowOffset: {width: 0, height: -4}, elevation: 8},
-    docActionsRow: {flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, paddingHorizontal: 8},
+    docActionsRow: {flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 10, paddingHorizontal: 8, direction: 'rtl'},
     reviewTitleInput: {flex: 1, minWidth: 0, height: 46, borderRadius: 14, borderWidth: 1,
       paddingHorizontal: 13, fontSize: 15, fontWeight: '800', textAlign: 'right'},
   });
