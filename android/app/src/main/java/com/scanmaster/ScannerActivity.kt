@@ -2,10 +2,17 @@ package com.scanmaster
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Matrix
 import android.graphics.Color
 import android.graphics.Typeface
@@ -26,6 +33,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -43,6 +51,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.BarcodeScanner
@@ -81,7 +90,8 @@ class ScannerActivity : AppCompatActivity() {
         var path: String,
         // Full uncropped capture: only the corner editor may use it.
         val originalPath: String,
-        val corners: FloatArray,
+        // Normalized TL,TR,BR,BL on originalPath; editable in review.
+        var corners: FloatArray,
         val detected: Boolean = true,
         val mode: String,
         val enhance: Boolean,
@@ -89,7 +99,13 @@ class ScannerActivity : AppCompatActivity() {
         // on top of this; switching back to "original" must return here,
         // never to the full uncropped capture (v4.7.1 crop-loss fix).
         var basePath: String = path,
-        var filter: String = "original"
+        var filter: String = "original",
+        // Replayable edit state (v4.9.1): re-cropping from the original
+        // re-applies rotation, dewarp, erases and the filter in order,
+        // so editing the crop never silently drops earlier edits.
+        var rotation: Int = 0,
+        var dewarped: Boolean = false,
+        val eraseRects: MutableList<FloatArray> = mutableListOf()
     )
 
     private data class UiMode(
@@ -160,6 +176,14 @@ class ScannerActivity : AppCompatActivity() {
     private lateinit var reviewImage: ImageView
     private lateinit var reviewThumbs: LinearLayout
     private lateinit var reviewTitle: TextView
+    private lateinit var reviewBusyOverlay: FrameLayout
+    private lateinit var reviewBusyText: TextView
+    private lateinit var cropOverlay: FrameLayout
+    private lateinit var cropView: CropEditorView
+    private lateinit var eraseOverlay: FrameLayout
+    private lateinit var eraseView: EraseSelectView
+    private lateinit var eraseApplyBtn: Button
+    private val reviewToolBtns = mutableMapOf<String, Button>()
 
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
@@ -536,6 +560,15 @@ class ScannerActivity : AppCompatActivity() {
             setOnClickListener { onClick() }
         }
 
+    /**
+     * Post-capture review (v4.9.1 rebuild): this native screen is what the
+     * user sees immediately after scanning in Single and Batch, so the
+     * professional tools live HERE — crop editing on the full original,
+     * filters (incl. AI shadow), dewarp, magic erase, OCR, table-to-Excel
+     * and MRZ — not only in the RN screen after saving. Two horizontally
+     * scrollable tool rows keep every tool reachable without clipping in
+     * RTL; the page image flexes (weight) between header and tools.
+     */
     private fun buildReview(): FrameLayout {
         val overlay = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(16, 18, 22))
@@ -545,57 +578,624 @@ class ScannerActivity : AppCompatActivity() {
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(40), dp(14), dp(20))
+            setPadding(dp(14), dp(38), dp(14), dp(14))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         }
-        head.addView(chip("📷 ورقة تانية") { overlay.visibility = View.GONE; refreshUi() })
+        head.addView(chip("📷 ورقة تانية") {
+            if (!busy) { overlay.visibility = View.GONE; refreshUi() }
+        })
         reviewTitle = label("", 18f, Color.WHITE, true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         head.addView(reviewTitle)
-        head.addView(chip("✓ Complete إكمال") { finishWithPages() }.apply {
+        head.addView(chip("✓ إكمال") { if (!busy) finishWithPages() }.apply {
             background = pill(TEAL_DARK)
         })
         col.addView(head)
+        col.addView(label("راجع الصفحة وعدّل القص والأدوات قبل الحفظ", 12f,
+            Color.argb(190, 255, 255, 255)).apply {
+            setPadding(0, dp(4), 0, 0)
+        })
         reviewImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(0, dp(12), 0, dp(12)) }
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                .apply { setMargins(0, dp(10), 0, dp(8)) }
         }
         col.addView(reviewImage)
-        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        reviewThumbs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        scroll.addView(reviewThumbs)
-        col.addView(scroll)
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+
+        // Numbered thumbnails with a page badge; tap to jump between pages.
+        val thumbsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        reviewThumbs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        thumbsScroll.addView(reviewThumbs)
+        col.addView(thumbsScroll)
+
+        // Tool rows (scrollable, grouped): page editing first with a
+        // prominent crop button, then filters + smart tools.
+        fun toolRow(): LinearLayout {
+            val scroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(6), dp(2), dp(2))
+            }
+            scroll.addView(row)
+            col.addView(scroll)
+            return row
+        }
+        fun tool(row: LinearLayout, key: String, text: String,
+                 prominent: Boolean = false, danger: Boolean = false,
+                 fn: () -> Unit) {
+            val b = Button(this).apply {
+                this.text = text; textSize = if (prominent) 14f else 13f
+                setTextColor(Color.WHITE)
+                typeface = fontBold; isAllCaps = false
+                background = when {
+                    prominent -> pill(TEAL_DARK, 14)
+                    danger -> pill(Color.argb(160, 120, 26, 26), 14)
+                    else -> pill(Color.argb(150, 38, 44, 54), 14)
+                }
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(46))
+                    .apply { setMargins(dp(3), 0, dp(3), 0) }
+                setOnClickListener { if (!busy) fn() }
+            }
+            reviewToolBtns[key] = b
+            row.addView(b)
+        }
+        val row1 = toolRow()
+        tool(row1, "crop", "✂ تعديل القص", prominent = true) { openCropEditor() }
+        tool(row1, "rotate", "⟳ تدوير") { editReview("rotate") }
+        tool(row1, "retake", "↺ إعادة تصوير") { retakeReviewPage() }
+        tool(row1, "dewarp", "▤ فك انحناء") { editReview("dewarp") }
+        tool(row1, "erase", "✦ محو ذكي") { openEraseSelector() }
+        tool(row1, "delete", "🗑 حذف", danger = true) { deleteReviewPage() }
+        val row2 = toolRow()
+        tool(row2, "original", "الأصل") { editReview("original") }
+        tool(row2, "magic", "✨ تحسين") { editReview("magic") }
+        tool(row2, "bw", "أبيض وأسود") { editReview("bw") }
+        tool(row2, "shadow", "☀ ظل ذكي AI") { editReview("shadow") }
+        tool(row2, "ocr", "T OCR") { runReviewOcr() }
+        tool(row2, "excel", "▦ جدول Excel") { runReviewExcel() }
+        tool(row2, "mrz", "▭ MRZ") { runReviewMrz() }
+
+        overlay.addView(col)
+        overlay.addView(buildCropOverlay())
+        overlay.addView(buildEraseOverlay())
+
+        // Busy veil above everything in review (the camera progress bar
+        // sits under this overlay, so review needs its own).
+        reviewBusyOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(150, 8, 10, 14))
+            visibility = View.GONE
+            isClickable = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val busyCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER)
+        }
+        busyCol.addView(ProgressBar(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54))
+        })
+        reviewBusyText = label("جارٍ المعالجة…", 15f, Color.WHITE, true).apply {
             setPadding(0, dp(12), 0, 0)
         }
-        fun action(text: String, fn: () -> Unit) {
-            actions.addView(chip(text, fn).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { setMargins(dp(3), 0, dp(3), 0) }
-            })
+        busyCol.addView(reviewBusyText)
+        reviewBusyOverlay.addView(busyCol)
+        overlay.addView(reviewBusyOverlay)
+        return overlay
+    }
+
+    private fun setReviewBusy(on: Boolean, text: String = "جارٍ المعالجة…") {
+        busy = on
+        if (::reviewBusyOverlay.isInitialized) {
+            reviewBusyText.text = text
+            reviewBusyOverlay.visibility = if (on) View.VISIBLE else View.GONE
+            if (on) reviewBusyOverlay.bringToFront()
         }
-        action("تدوير") { editReview("rotate") }
-        action("تحسين") { editReview("magic") }
-        action("أبيض وأسود") { editReview("bw") }
-        action("الأصل") { editReview("original") }
-        action("حذف") {
-            if (reviewIndex in pages.indices) {
-                pages.removeAt(reviewIndex)
-                if (pages.isEmpty()) overlay.visibility = View.GONE
-                else openReview(minOf(reviewIndex, pages.size - 1))
-                refreshUi()
+        progress.visibility = if (on) View.VISIBLE else View.GONE
+    }
+
+    /** Active-state paint for filter / dewarp tools in review. */
+    private fun refreshReviewTools() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        for (key in listOf("original", "magic", "bw", "shadow")) {
+            val b = reviewToolBtns[key] ?: continue
+            b.background = if (page.filter == key) pill(TEAL_DARK, 14)
+                else pill(Color.argb(150, 38, 44, 54), 14)
+        }
+        reviewToolBtns["dewarp"]?.background =
+            if (page.dewarped) pill(TEAL_DARK, 14)
+            else pill(Color.argb(150, 38, 44, 54), 14)
+    }
+
+    private fun deleteReviewPage() {
+        if (reviewIndex !in pages.indices) return
+        pages.removeAt(reviewIndex)
+        if (pages.isEmpty()) reviewOverlay.visibility = View.GONE
+        else openReview(minOf(reviewIndex, pages.size - 1))
+        refreshUi()
+    }
+
+    /** Retake: drop this page and go straight back to the camera. */
+    private fun retakeReviewPage() {
+        if (reviewIndex !in pages.indices) return
+        pages.removeAt(reviewIndex)
+        reviewOverlay.visibility = View.GONE
+        resetTracking()
+        refreshUi()
+        setStatus("search", guideForMode(), force = true)
+        toast("اتحذفت الصفحة — صوّرها تاني")
+    }
+
+    // ---------- crop editor (native, on the full original) ----------
+
+    private fun buildCropOverlay(): FrameLayout {
+        cropOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(12, 14, 18))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(38), dp(14), dp(14))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        col.addView(label("✂ تعديل القص", 19f, Color.WHITE, true))
+        col.addView(label("اسحب الزوايا الأربع على الصورة الأصلية الكاملة", 12f,
+            Color.argb(190, 255, 255, 255)).apply { setPadding(0, dp(4), 0, dp(6)) })
+        cropView = CropEditorView(this)
+        col.addView(cropView.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        }
+        fun btn(text: String, prominent: Boolean = false, fn: () -> Unit): Button =
+            chip(text) { if (!busy) fn() }.apply {
+                if (prominent) background = pill(TEAL_DARK)
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { setMargins(dp(3), 0, dp(3), 0) }
+                row.addView(this)
+            }
+        btn("إلغاء") { cropOverlay.visibility = View.GONE }
+        btn("إطار كامل") {
+            cropView.setCorners(floatArrayOf(0.001f, 0.001f, 0.999f, 0.001f,
+                0.999f, 0.999f, 0.001f, 0.999f))
+        }
+        btn("كشف تلقائي") { autoDetectCrop() }
+        btn("✓ تطبيق القص", prominent = true) { applyCropEdit() }
+        col.addView(row)
+        cropOverlay.addView(col)
+        return cropOverlay
+    }
+
+    private fun openCropEditor() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        try {
+            val bmp = ScanProcessing.loadBitmap(page.originalPath, 1600)
+            cropView.setImage(bmp, page.corners)
+            cropOverlay.visibility = View.VISIBLE
+            cropOverlay.bringToFront()
+        } catch (t: Throwable) {
+            toast("تعذر فتح الصورة الأصلية لتعديل القص")
+        }
+    }
+
+    /** Auto re-detect: AI cascade first, classical detector as fallback. */
+    private fun autoDetectCrop() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        setReviewBusy(true, "جارٍ الكشف التلقائي عن الزوايا…")
+        executor.execute {
+            var found: FloatArray? = null
+            try {
+                AiDocumentDetector.init(this)
+                val sample = ScanProcessing.loadBitmap(page.originalPath, 900)
+                val ai = try { AiDocumentDetector.detectFinal(sample) }
+                    catch (t: Throwable) { null }
+                sample.recycle()
+                if (ai != null && ai.detected) found = ai.quad
+            } catch (t: Throwable) { /* classical fallback below */ }
+            if (found == null) {
+                try {
+                    val (quad, detected) = ScanProcessing.detectCorners(page.originalPath)
+                    if (detected) found = quad
+                } catch (t: Throwable) { /* keep current corners */ }
+            }
+            val result = found
+            runOnUiThread {
+                setReviewBusy(false)
+                if (result != null && result.size == 8) {
+                    cropView.setCorners(result)
+                    toast("تم الكشف — عدّل الزوايا لو محتاج وبعدين طبّق")
+                } else {
+                    toast("الكشف التلقائي مقدرش يحدد الورقة — عدّل الزوايا يدويًا")
+                }
             }
         }
-        col.addView(actions)
-        overlay.addView(col)
-        return overlay
+    }
+
+    /**
+     * Apply the edited corners: perspective-crop from the full-resolution
+     * original, then replay rotation → dewarp → erases → filter so no
+     * earlier edit is lost. Cancel never reaches here and changes nothing.
+     */
+    private fun applyCropEdit() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        val newCorners = cropView.cornersCopy()
+        setReviewBusy(true, "جارٍ تطبيق القص…")
+        executor.execute {
+            try {
+                var base = ScanProcessing.perspectiveCrop(
+                    this, page.originalPath, newCorners)
+                check(base != page.originalPath) { "زوايا غير صالحة" }
+                // Same orientation bake as capture, so re-applying the
+                // same corners never flips the page upside down.
+                val captureModeOfPage = modes.firstOrNull { it.key == page.mode }
+                    ?.captureMode ?: "document"
+                ScanProcessing.bakeOrientation(this, File(base),
+                    captureModeOfPage == "document" || captureModeOfPage == "id" ||
+                        captureModeOfPage == "passport")
+                if (page.rotation % 360 != 0) {
+                    base = ScanProcessing.rotateFile(this, base, page.rotation)
+                }
+                if (page.dewarped) {
+                    base = dewarpFile(base) ?: base
+                }
+                if (page.eraseRects.isNotEmpty()) {
+                    base = eraseFile(base, page.eraseRects) ?: base
+                }
+                page.corners = newCorners
+                page.basePath = base
+                page.path = applyFilterLayer(page)
+                runOnUiThread {
+                    setReviewBusy(false)
+                    cropOverlay.visibility = View.GONE
+                    openReview(reviewIndex); refreshUi()
+                    toast("اتطبق القص الجديد ✓")
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    setReviewBusy(false)
+                    toast("تعذر تطبيق القص: ${t.message ?: "حاول تاني"}")
+                }
+            }
+        }
+    }
+
+    // ---------- magic erase selector ----------
+
+    private fun buildEraseOverlay(): FrameLayout {
+        eraseOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(12, 14, 18))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(38), dp(14), dp(14))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        col.addView(label("✦ محو ذكي", 19f, Color.WHITE, true))
+        col.addView(label("اسحب مستطيل فوق الختم أو التوقيع أو الظل اللي عايز تمسحه",
+            12f, Color.argb(190, 255, 255, 255)).apply { setPadding(0, dp(4), 0, dp(6)) })
+        eraseView = EraseSelectView(this)
+        eraseView.onRectChanged = { rect ->
+            eraseApplyBtn.isEnabled = rect != null
+            eraseApplyBtn.alpha = if (rect != null) 1f else 0.45f
+        }
+        col.addView(eraseView.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        }
+        row.addView(chip("إلغاء") {
+            if (!busy) eraseOverlay.visibility = View.GONE
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(3), 0, dp(3), 0) }
+        })
+        eraseApplyBtn = chip("✓ مسح المنطقة") { if (!busy) applyErase() }.apply {
+            background = pill(TEAL_DARK)
+            isEnabled = false; alpha = 0.45f
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(3), 0, dp(3), 0) }
+        }
+        row.addView(eraseApplyBtn)
+        col.addView(row)
+        eraseOverlay.addView(col)
+        return eraseOverlay
+    }
+
+    private fun openEraseSelector() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        try {
+            eraseView.setImage(ScanProcessing.loadBitmap(page.path, 1600))
+            eraseOverlay.visibility = View.VISIBLE
+            eraseOverlay.bringToFront()
+        } catch (t: Throwable) {
+            toast("تعذر فتح الصفحة للمحو")
+        }
+    }
+
+    private fun applyErase() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        val rect = eraseView.selectedRect() ?: run {
+            toast("اسحب مستطيل على المنطقة الأول"); return
+        }
+        setReviewBusy(true, "جارٍ المحو الذكي…")
+        executor.execute {
+            try {
+                val out = eraseFile(page.basePath, listOf(rect))
+                    ?: throw IllegalStateException("المحو مقدرش يرمم المنطقة دي")
+                page.basePath = out
+                page.eraseRects.add(rect)
+                page.path = applyFilterLayer(page)
+                runOnUiThread {
+                    setReviewBusy(false)
+                    eraseOverlay.visibility = View.GONE
+                    openReview(reviewIndex); refreshUi()
+                    toast("اتمسحت المنطقة ✓")
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    setReviewBusy(false)
+                    toast("تعذر المحو: ${t.message ?: "حاول تاني"}")
+                }
+            }
+        }
+    }
+
+    // ---------- shared page pipeline helpers (background thread) ----------
+
+    /** Filter layer over basePath; shadow = GCDRNet AI, classical fallback. */
+    private fun applyFilterLayer(page: Page): String = when (page.filter) {
+        "original" -> page.basePath
+        "magic", "bw" -> ScanProcessing.filterFile(this, page.basePath, page.filter)
+        "shadow" -> {
+            var out: String? = null
+            try {
+                GcdrShadow.init(this)
+                val src = ScanProcessing.loadBitmap(page.basePath)
+                val enhanced = try { GcdrShadow.enhance(src, 1f) }
+                    catch (t: Throwable) { null }
+                if (enhanced != null) {
+                    out = ScanProcessing.saveBitmap(this, enhanced, "aishadow")
+                    enhanced.recycle()
+                }
+                src.recycle()
+            } catch (t: Throwable) { out = null }
+            // Classical magic (shadow-normalising) fallback, never a crash.
+            out ?: ScanProcessing.filterFile(this, page.basePath, "magic")
+        }
+        else -> page.basePath
+    }
+
+    /** Dewarp one file; null when the model is unavailable/fails. */
+    private fun dewarpFile(path: String): String? = try {
+        AiDewarp.init(this)
+        val src = ScanProcessing.loadBitmap(path, 3200)
+        val out = try { AiDewarp.dewarp(this, src) } catch (t: Throwable) { null }
+        if (out == null) {
+            src.recycle(); null
+        } else {
+            val saved = ScanProcessing.saveBitmap(this, out, "dewarp")
+            out.recycle(); src.recycle()
+            saved
+        }
+    } catch (t: Throwable) { null }
+
+    /** Erase normalized rects from one file; null on failure. */
+    private fun eraseFile(path: String, rects: List<FloatArray>): String? = try {
+        val src = ScanProcessing.loadBitmap(path)
+        val out = try { MagicEraser.eraseRects(src, rects) }
+            catch (t: Throwable) { null }
+        if (out == null) {
+            src.recycle(); null
+        } else {
+            val saved = ScanProcessing.saveBitmap(this, out, "erased")
+            out.recycle(); src.recycle()
+            saved
+        }
+    } catch (t: Throwable) { null }
+
+    // ---------- OCR / Excel / MRZ from review ----------
+
+    private fun showTextDialog(title: String, text: String) {
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextIsSelectable(true)
+            typeface = font
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val scroll = ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(scroll)
+            .setPositiveButton("نسخ النص") { _, _ ->
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                        as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText(title, text))
+                    toast("اتنسخ النص ✓")
+                } catch (t: Throwable) { toast("تعذر النسخ") }
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    private fun runReviewOcr() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        setReviewBusy(true, "جارٍ استخراج النص OCR…")
+        executor.execute {
+            var text: String? = null
+            try {
+                PpOcrEngine.init(this)
+                val bmp = ScanProcessing.loadBitmap(page.path, 2600)
+                text = try { PpOcrEngine.ocr(bmp, "ara+eng") }
+                    catch (t: Throwable) { null }
+                bmp.recycle()
+            } catch (t: Throwable) { text = null }
+            val result = text?.trim().orEmpty()
+            runOnUiThread {
+                setReviewBusy(false)
+                if (result.isEmpty()) {
+                    toast("OCR مقدرش يقرأ نص واضح من الصفحة دي")
+                } else {
+                    showTextDialog("النص المستخرج — صفحة ${reviewIndex + 1}", result)
+                }
+            }
+        }
+    }
+
+    private fun runReviewExcel() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        setReviewBusy(true, "جارٍ استخراج الجدول إلى Excel…")
+        executor.execute {
+            var xlsx: File? = null
+            var info = ""
+            try {
+                TableEngine.init(this)
+                PpOcrEngine.init(this)
+                val bmp = ScanProcessing.loadBitmap(page.path, 2600)
+                val result = TableEngine.extract(bmp, "ara+eng")
+                bmp.recycle()
+                if (result.found) {
+                    val dir = File(cacheDir, "exports").apply { mkdirs() }
+                    val out = File(dir, "table_page${reviewIndex + 1}_" +
+                        "${System.currentTimeMillis()}.xlsx")
+                    if (ExcelExport.writeXlsx(out,
+                            TableEngine.toExcelCells(result),
+                            "صفحة ${reviewIndex + 1}", result.rtl)) {
+                        xlsx = out
+                        info = "${result.rows} صف × ${result.cols} عمود"
+                    }
+                }
+            } catch (t: Throwable) { xlsx = null }
+            val file = xlsx
+            runOnUiThread {
+                setReviewBusy(false)
+                if (file == null) {
+                    toast("ملقيتش جدول واضح في الصفحة دي")
+                } else {
+                    shareXlsx(file, info)
+                }
+            }
+        }
+    }
+
+    private fun shareXlsx(file: File, info: String) {
+        try {
+            val uri = FileProvider.getUriForFile(
+                this, "com.scanmaster.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.openxmlformats-officedocument" +
+                    ".spreadsheetml.sheet"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "جدول Excel — Advanced Cam Scan")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent,
+                "مشاركة جدول Excel ($info)"))
+        } catch (t: Throwable) {
+            toast("اتعمل ملف Excel بس تعذرت مشاركته: ${t.message ?: ""}")
+        }
+    }
+
+    private fun runReviewMrz() {
+        val page = pages.getOrNull(reviewIndex) ?: return
+        setReviewBusy(true, "جارٍ قراءة MRZ…")
+        executor.execute {
+            var best: MrzParser.Result? = null
+            try {
+                PpOcrEngine.init(this)
+                val bmp = ScanProcessing.loadBitmap(page.path, 2600)
+                fun parseBmp(b: Bitmap): MrzParser.Result =
+                    MrzParser.parse(
+                        try { PpOcrEngine.ocr(b, "eng") ?: "" }
+                        catch (t: Throwable) { "" })
+                best = parseBmp(bmp)
+                if (best?.valid != true) {
+                    try {
+                        val stripH = (bmp.height * 0.42f).toInt().coerceAtLeast(1)
+                        val strip = Bitmap.createBitmap(
+                            bmp, 0, bmp.height - stripH, bmp.width, stripH)
+                        val retry = parseBmp(strip)
+                        strip.recycle()
+                        if (retry.valid || retry.score > (best?.score ?: -1)) {
+                            best = retry
+                        }
+                    } catch (t: Throwable) { /* keep first parse */ }
+                }
+                bmp.recycle()
+            } catch (t: Throwable) { /* best stays as-is */ }
+            val r = best
+            runOnUiThread {
+                setReviewBusy(false)
+                if (r == null || !r.found) {
+                    toast("ملقيتش MRZ واضح — صوّر صفحة البيانات مستوية وبدون لمعة")
+                } else {
+                    showTextDialog("بيانات MRZ (${r.format})", mrzSummary(r))
+                }
+            }
+        }
+    }
+
+    private fun mrzSummary(r: MrzParser.Result): String {
+        fun line(label: String, value: String): String =
+            if (value.isBlank()) "" else "$label: $value\n"
+        val sb = StringBuilder()
+        sb.append(if (r.valid) "✓ أرقام التحقق سليمة\n"
+            else "⚠ أرقام التحقق مش مكتملة — راجع البيانات\n")
+        sb.append(line("النوع", r.documentType))
+        sb.append(line("الدولة المصدرة", r.issuingCountry))
+        sb.append(line("الاسم", listOf(r.givenNames, r.surname)
+            .filter { it.isNotBlank() }.joinToString(" ")))
+        sb.append(line("رقم المستند", r.documentNumber))
+        sb.append(line("الجنسية", r.nationality))
+        sb.append(line("تاريخ الميلاد",
+            r.dateOfBirthIso.ifBlank { r.dateOfBirth }))
+        sb.append(line("النوع (ذكر/أنثى)", r.sex))
+        sb.append(line("تاريخ الانتهاء",
+            r.expiryDateIso.ifBlank { r.expiryDate }))
+        sb.append(line("بيانات إضافية", r.optionalData))
+        if (r.correctedLines.isNotEmpty()) {
+            sb.append("\nسطور MRZ:\n")
+            r.correctedLines.forEach { sb.append(it).append("\n") }
+        }
+        return sb.toString().trim()
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -1127,19 +1727,43 @@ class ScannerActivity : AppCompatActivity() {
         reviewTitle.text = "مراجعة المسح (${index + 1} من ${pages.size})"
         reviewImage.setImageBitmap(
             try { ScanProcessing.loadBitmap(pages[index].path, 1600) }
-            catch (e: Exception) { BitmapFactory.decodeFile(pages[index].path) })
+            catch (t: Throwable) { BitmapFactory.decodeFile(pages[index].path) })
         reviewThumbs.removeAllViews()
         pages.forEachIndexed { i, page ->
-            val iv = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
+            val wrap = FrameLayout(this).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(52), dp(68))
                     .apply { setMargins(dp(4), 0, dp(4), 0) }
+                setOnClickListener { if (!busy) openReview(i) }
+            }
+            wrap.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT)
                 setImageBitmap(thumbBitmap(page.path))
                 alpha = if (i == index) 1f else 0.55f
-                setOnClickListener { openReview(i) }
-            }
-            reviewThumbs.addView(iv)
+                background = pillStroke(Color.argb(120, 255, 255, 255),
+                    if (i == index) TEAL else Color.argb(90, 255, 255, 255), 8)
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: android.graphics.Outline) {
+                        o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat())
+                    }
+                }
+            })
+            // Page-number badge on every thumbnail.
+            wrap.addView(label("${i + 1}", 11f, Color.WHITE, true).apply {
+                background = pill(if (i == index) TEAL_DARK
+                    else Color.argb(170, 20, 24, 30))
+                setPadding(dp(6), dp(1), dp(6), dp(1))
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.END)
+            })
+            reviewThumbs.addView(wrap)
         }
+        refreshReviewTools()
         if (reviewOverlay.visibility != View.VISIBLE) {
             reviewOverlay.alpha = 0f
             reviewOverlay.visibility = View.VISIBLE
@@ -1147,40 +1771,66 @@ class ScannerActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Review edits are non-destructive layers: the crop (basePath) is the
+     * base and the filter sits on top, so switching filters — including
+     * the AI shadow filter and back to "original" — never cancels an
+     * edited crop and never returns to the full uncropped capture.
+     */
     private fun editReview(action: String) {
         val page = pages.getOrNull(reviewIndex) ?: return
         if (busy) return
-        busy = true
-        progress.visibility = View.VISIBLE
+        if (action == "dewarp" && page.dewarped) {
+            toast("فك الانحناء مطبق على الصفحة دي بالفعل")
+            return
+        }
+        setReviewBusy(true, when (action) {
+            "rotate" -> "جارٍ التدوير…"
+            "dewarp" -> "جارٍ فك انحناء الصفحة…"
+            "shadow" -> "جارٍ إزالة الظل بالذكاء الاصطناعي…"
+            else -> "جارٍ تطبيق الفلتر…"
+        })
         executor.execute {
             try {
-                // Non-destructive layers: crop (basePath) is the base,
-                // the filter sits on top. Switching filters — including
-                // back to "original" — never touches the crop and never
-                // returns to the full uncropped capture.
                 when (action) {
                     "rotate" -> {
                         page.basePath = ScanProcessing.rotateFile(this, page.basePath, 90)
-                        page.path = if (page.filter == "original") page.basePath
-                            else ScanProcessing.filterFile(this, page.basePath, page.filter)
+                        page.rotation = (page.rotation + 90) % 360
+                        // Erase rects live in final-page coordinates:
+                        // rotate them too so a later re-crop replays the
+                        // erase on the same spot. 90° CW: (x,y)->(1-y,x).
+                        for (i in page.eraseRects.indices) {
+                            val r = page.eraseRects[i]
+                            page.eraseRects[i] = floatArrayOf(
+                                1f - r[3], r[0], 1f - r[1], r[2])
+                        }
+                        page.path = applyFilterLayer(page)
                     }
-                    "magic", "bw" -> {
-                        page.path = ScanProcessing.filterFile(this, page.basePath, action)
+                    "magic", "bw", "shadow" -> {
                         page.filter = action
+                        page.path = applyFilterLayer(page)
                     }
                     "original" -> {
-                        page.path = page.basePath
                         page.filter = "original"
+                        page.path = page.basePath
+                    }
+                    "dewarp" -> {
+                        val out = dewarpFile(page.basePath)
+                            ?: throw IllegalStateException(
+                                "نموذج فك الانحناء غير متاح على الجهاز ده")
+                        page.basePath = out
+                        page.dewarped = true
+                        page.path = applyFilterLayer(page)
                     }
                 }
                 runOnUiThread {
-                    busy = false; progress.visibility = View.GONE
+                    setReviewBusy(false)
                     openReview(reviewIndex); refreshUi()
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 runOnUiThread {
-                    busy = false; progress.visibility = View.GONE
-                    toast("تعذر التعديل: ${e.message}")
+                    setReviewBusy(false)
+                    toast("تعذر التعديل: ${t.message ?: "حاول تاني"}")
                 }
             }
         }
@@ -1208,6 +1858,14 @@ class ScannerActivity : AppCompatActivity() {
             // Added fields; the old ScanModule ignores unknown JSON keys.
             obj.put("mode", p.mode)
             obj.put("enhance", p.enhance)
+            obj.put("rotation", p.rotation)
+            obj.put("dewarped", p.dewarped)
+            val rects = JSONArray()
+            for (r in p.eraseRects) {
+                val ra = JSONArray(); r.forEach { ra.put(it.toDouble()) }
+                rects.put(ra)
+            }
+            obj.put("eraseRects", rects)
             arr.put(obj)
         }
         return arr.toString()
@@ -1247,12 +1905,304 @@ class ScannerActivity : AppCompatActivity() {
         finishClean()
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            busy -> { /* processing: ignore back until it finishes */ }
+            ::cropOverlay.isInitialized &&
+                cropOverlay.visibility == View.VISIBLE ->
+                cropOverlay.visibility = View.GONE
+            ::eraseOverlay.isInitialized &&
+                eraseOverlay.visibility == View.VISIBLE ->
+                eraseOverlay.visibility = View.GONE
+            ::reviewOverlay.isInitialized &&
+                reviewOverlay.visibility == View.VISIBLE -> {
+                reviewOverlay.visibility = View.GONE
+                refreshUi()
+            }
+            else -> onClose()
+        }
+    }
+
     override fun onDestroy() {
         try { camera?.cameraControl?.enableTorch(false) } catch (e: Exception) {}
         try { barcodeScanner?.close() } catch (e: Exception) {}
         executor.shutdown()
         analysisExecutor.shutdown()
         super.onDestroy()
+    }
+
+    /**
+     * Manual corner editor over the full original capture. Corners are
+     * normalized TL,TR,BR,BL. Dragging keeps the grab offset (no jump),
+     * shows a magnifier, and only accepts convex, non-crossing quads with
+     * sane area/edges — the shape can never invert while dragging.
+     */
+    private inner class CropEditorView(context: Context) : View(context) {
+        private var bitmap: Bitmap? = null
+        private var corners = floatArrayOf(
+            0.05f, 0.05f, 0.95f, 0.05f, 0.95f, 0.95f, 0.05f, 0.95f)
+        private var dragIndex = -1
+        private var grabDx = 0f
+        private var grabDy = 0f
+
+        fun setImage(bmp: Bitmap, initial: FloatArray) {
+            bitmap?.recycle()
+            bitmap = bmp
+            setCorners(initial)
+        }
+
+        fun setCorners(c: FloatArray) {
+            if (c.size == 8) {
+                corners = FloatArray(8) { c[it].coerceIn(0f, 1f) }
+                if (!isValidQuad(corners)) {
+                    corners = floatArrayOf(0.05f, 0.05f, 0.95f, 0.05f,
+                        0.95f, 0.95f, 0.05f, 0.95f)
+                }
+            }
+            invalidate()
+        }
+
+        fun cornersCopy(): FloatArray = corners.copyOf()
+
+        /** Fit-center rect of the bitmap inside this view. */
+        private fun imageRect(): RectF {
+            val bmp = bitmap ?: return RectF(0f, 0f, width.toFloat(), height.toFloat())
+            val scale = minOf(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
+            val w = bmp.width * scale; val h = bmp.height * scale
+            val left = (width - w) / 2f; val top = (height - h) / 2f
+            return RectF(left, top, left + w, top + h)
+        }
+
+        private fun toView(nx: Float, ny: Float, r: RectF): FloatArray =
+            floatArrayOf(r.left + nx * r.width(), r.top + ny * r.height())
+
+        private fun isValidQuad(q: FloatArray): Boolean {
+            // Convex + consistent winding + minimum area and edge length.
+            var sign = 0f
+            var area2 = 0f
+            for (i in 0 until 4) {
+                val j = (i + 1) % 4; val k = (i + 2) % 4
+                val ex1 = q[j * 2] - q[i * 2]; val ey1 = q[j * 2 + 1] - q[i * 2 + 1]
+                val ex2 = q[k * 2] - q[j * 2]; val ey2 = q[k * 2 + 1] - q[j * 2 + 1]
+                if (kotlin.math.hypot(ex1, ey1) < 0.05f) return false
+                val cross = ex1 * ey2 - ey1 * ex2
+                if (abs(cross) < 0.0008f) return false
+                if (sign == 0f) sign = cross
+                else if ((cross > 0f) != (sign > 0f)) return false
+                area2 += q[i * 2] * q[j * 2 + 1] - q[j * 2] * q[i * 2 + 1]
+            }
+            return abs(area2) / 2f >= 0.02f
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val r = imageRect()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    var best = -1; var bestDist = dp(52).toFloat()
+                    for (i in 0 until 4) {
+                        val p = toView(corners[i * 2], corners[i * 2 + 1], r)
+                        val d = kotlin.math.hypot(event.x - p[0], event.y - p[1])
+                        if (d < bestDist) { bestDist = d; best = i }
+                    }
+                    dragIndex = best
+                    if (best >= 0) {
+                        val p = toView(corners[best * 2], corners[best * 2 + 1], r)
+                        // Grab offset: the corner stays exactly where it was
+                        // relative to the finger — no jump on touch.
+                        grabDx = p[0] - event.x; grabDy = p[1] - event.y
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val i = dragIndex
+                    if (i >= 0) {
+                        val tx = ((event.x + grabDx - r.left) / r.width())
+                            .coerceIn(0f, 1f)
+                        val ty = ((event.y + grabDy - r.top) / r.height())
+                            .coerceIn(0f, 1f)
+                        val ox = corners[i * 2]; val oy = corners[i * 2 + 1]
+                        // Walk as far toward the target as validity allows,
+                        // so the handle slides along the safe boundary
+                        // instead of freezing or crossing the shape.
+                        var lo = 0f; var hi = 1f
+                        repeat(14) {
+                            val mid = (lo + hi) / 2f
+                            val trial = corners.copyOf()
+                            trial[i * 2] = ox + (tx - ox) * mid
+                            trial[i * 2 + 1] = oy + (ty - oy) * mid
+                            if (isValidQuad(trial)) lo = mid else hi = mid
+                        }
+                        if (lo > 0f) {
+                            corners[i * 2] = ox + (tx - ox) * lo
+                            corners[i * 2 + 1] = oy + (ty - oy) * lo
+                        }
+                        invalidate()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragIndex = -1
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    invalidate()
+                }
+            }
+            return true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val bmp = bitmap ?: return
+            val r = imageRect()
+            canvas.drawBitmap(bmp, null, r,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            val pts = Array(4) { toView(corners[it * 2], corners[it * 2 + 1], r) }
+            val quad = Path().apply {
+                pts.forEachIndexed { i, p ->
+                    if (i == 0) moveTo(p[0], p[1]) else lineTo(p[0], p[1])
+                }
+                close()
+            }
+            // Dim everything outside the crop quad.
+            val dim = Path().apply {
+                addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+                addPath(quad)
+                fillType = Path.FillType.EVEN_ODD
+            }
+            canvas.drawPath(dim, Paint().apply {
+                color = Color.argb(140, 3, 6, 12); style = Paint.Style.FILL })
+            canvas.drawPath(quad, Paint().apply {
+                color = TEAL; style = Paint.Style.STROKE
+                strokeWidth = dp(3).toFloat(); isAntiAlias = true
+                strokeJoin = Paint.Join.ROUND })
+            // Large handles: white ring, teal core, bigger while dragging.
+            for (i in 0 until 4) {
+                val active = i == dragIndex
+                val radius = dp(if (active) 20 else 16).toFloat()
+                canvas.drawCircle(pts[i][0], pts[i][1], radius, Paint().apply {
+                    color = Color.WHITE; style = Paint.Style.FILL; isAntiAlias = true })
+                canvas.drawCircle(pts[i][0], pts[i][1], radius * 0.62f, Paint().apply {
+                    color = TEAL_DARK; style = Paint.Style.FILL; isAntiAlias = true })
+            }
+            if (dragIndex >= 0) drawMagnifier(canvas, bmp, r, pts[dragIndex])
+        }
+
+        /** 2.5x magnifier pinned to the top corner away from the finger. */
+        private fun drawMagnifier(canvas: Canvas, bmp: Bitmap, r: RectF, focus: FloatArray) {
+            val radius = dp(58).toFloat()
+            val cx = if (focus[0] < width / 2f) width - radius - dp(14)
+                else radius + dp(14).toFloat()
+            val cy = radius + dp(14).toFloat()
+            val zoom = 2.5f
+            canvas.save()
+            val clip = Path().apply {
+                addCircle(cx, cy, radius, Path.Direction.CW)
+            }
+            canvas.clipPath(clip)
+            canvas.drawColor(Color.BLACK)
+            // Bitmap point under the corner, centred in the magnifier.
+            val bx = (focus[0] - r.left) / r.width() * bmp.width
+            val by = (focus[1] - r.top) / r.height() * bmp.height
+            val scale = r.width() / bmp.width * zoom
+            val dst = RectF(
+                cx - bx * scale, cy - by * scale,
+                cx + (bmp.width - bx) * scale, cy + (bmp.height - by) * scale)
+            canvas.drawBitmap(bmp, null, dst,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            canvas.restore()
+            val ring = Paint().apply {
+                color = TEAL; style = Paint.Style.STROKE
+                strokeWidth = dp(3).toFloat(); isAntiAlias = true
+            }
+            canvas.drawCircle(cx, cy, radius, ring)
+            // Crosshair at the exact corner position.
+            val cross = Paint().apply {
+                color = Color.rgb(255, 80, 80); style = Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat(); isAntiAlias = true
+            }
+            val arm = dp(14).toFloat()
+            canvas.drawLine(cx - arm, cy, cx + arm, cy, cross)
+            canvas.drawLine(cx, cy - arm, cx, cy + arm, cross)
+        }
+    }
+
+    /**
+     * Rectangle selector for the magic eraser over the displayed page.
+     * Reports the selection in normalized page coordinates (0..1).
+     */
+    private inner class EraseSelectView(context: Context) : View(context) {
+        var onRectChanged: ((FloatArray?) -> Unit)? = null
+        private var bitmap: Bitmap? = null
+        private var startX = -1f; private var startY = -1f
+        private var curX = -1f; private var curY = -1f
+        private var hasRect = false
+
+        fun setImage(bmp: Bitmap) {
+            bitmap?.recycle()
+            bitmap = bmp
+            hasRect = false; startX = -1f; curX = -1f
+            onRectChanged?.invoke(null)
+            invalidate()
+        }
+
+        private fun imageRect(): RectF {
+            val bmp = bitmap ?: return RectF(0f, 0f, width.toFloat(), height.toFloat())
+            val scale = minOf(width.toFloat() / bmp.width, height.toFloat() / bmp.height)
+            val w = bmp.width * scale; val h = bmp.height * scale
+            val left = (width - w) / 2f; val top = (height - h) / 2f
+            return RectF(left, top, left + w, top + h)
+        }
+
+        fun selectedRect(): FloatArray? {
+            if (!hasRect) return null
+            val r = imageRect()
+            if (r.width() <= 0f || r.height() <= 0f) return null
+            val x0 = ((minOf(startX, curX) - r.left) / r.width()).coerceIn(0f, 1f)
+            val y0 = ((minOf(startY, curY) - r.top) / r.height()).coerceIn(0f, 1f)
+            val x1 = ((maxOf(startX, curX) - r.left) / r.width()).coerceIn(0f, 1f)
+            val y1 = ((maxOf(startY, curY) - r.top) / r.height()).coerceIn(0f, 1f)
+            if (x1 - x0 < 0.01f || y1 - y0 < 0.01f) return null
+            return floatArrayOf(x0, y0, x1, y1)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val r = imageRect()
+            val x = event.x.coerceIn(r.left, r.right)
+            val y = event.y.coerceIn(r.top, r.bottom)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = x; startY = y; curX = x; curY = y; hasRect = false
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    onRectChanged?.invoke(null)
+                }
+                MotionEvent.ACTION_MOVE -> { curX = x; curY = y }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    curX = x; curY = y
+                    hasRect = abs(curX - startX) > dp(18) && abs(curY - startY) > dp(18)
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    onRectChanged?.invoke(selectedRect())
+                }
+            }
+            invalidate()
+            return true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val bmp = bitmap ?: return
+            val r = imageRect()
+            canvas.drawBitmap(bmp, null, r,
+                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            if (startX >= 0f && curX >= 0f &&
+                (hasRect || abs(curX - startX) > dp(4))) {
+                val rect = RectF(minOf(startX, curX), minOf(startY, curY),
+                    maxOf(startX, curX), maxOf(startY, curY))
+                canvas.drawRect(rect, Paint().apply {
+                    color = Color.argb(70, 255, 80, 80); style = Paint.Style.FILL })
+                canvas.drawRect(rect, Paint().apply {
+                    color = Color.rgb(255, 80, 80); style = Paint.Style.STROKE
+                    strokeWidth = dp(2).toFloat(); isAntiAlias = true })
+            }
+        }
     }
 
     /**
