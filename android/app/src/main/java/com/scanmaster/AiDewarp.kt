@@ -146,15 +146,14 @@ object AiDewarp {
             // Delegate op failure at run time: rebuild on plain CPU once.
             dropInterpreter(state)
             state.cpuOnly = true
-            interp = loadInterpreter(context, asset, useNnapi = false) ?: run {
-                state.failed = true
-                return null
-            }
+            interp = loadInterpreter(context, asset, useNnapi = false) ?: return null
             state.interpreter = interp
             try {
                 runDewarp(interp, src, useAp)
             } catch (t2: Throwable) {
-                state.failed = true
+                // Transient (e.g. OOM on a huge page): do not mark the
+                // model permanently failed; next attempt may succeed.
+                dropInterpreter(state)
                 null
             }
         }
@@ -225,6 +224,7 @@ object AiDewarp {
      * page is already near axis-aligned or anything looks off.
      */
     private fun apRefine(interp: Interpreter, src: Bitmap, grid: FloatArray): FloatArray? {
+        if (src.width.toLong() * src.height > 6_000_000L) return null
         val w = src.width
         val h = src.height
         // Boundary points of the grid, in source pixels.
@@ -398,39 +398,60 @@ object AiDewarp {
         return Color.rgb(chan(16), chan(8), chan(0))
     }
 
+    /**
+     * Strip-wise remap (v4.9.2): the old whole-image version allocated
+     * two full-resolution IntArrays plus two bitmaps (~120 MB on a
+     * 3200px page) and OOM-failed on the phone, which surfaced as
+     * "model unavailable". Processing 96-row strips keeps peak extra
+     * memory to a few MB at any page size.
+     */
     private fun remap(src: Bitmap, grid: FloatArray): Bitmap {
         val w = src.width
         val h = src.height
-        val srcPx = IntArray(w * h)
-        src.getPixels(srcPx, 0, w, 0, 0, w, h)
-        val outPx = IntArray(w * h)
-        // Bilinear remap: upsample the 45x31 grid on the fly per pixel.
-        for (y in 0 until h) {
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        fun gridAt(x: Int, y: Int, c: Int): Float {
             val gyPos = if (h > 1) y.toFloat() / (h - 1) * (GRID_H - 1) else 0f
             val gy0 = floor(gyPos).toInt().coerceIn(0, GRID_H - 1)
             val gy1 = min(gy0 + 1, GRID_H - 1)
             val wy = gyPos - gy0
-            for (x in 0 until w) {
-                val gxPos = if (w > 1) x.toFloat() / (w - 1) * (GRID_W - 1) else 0f
-                val gx0 = floor(gxPos).toInt().coerceIn(0, GRID_W - 1)
-                val gx1 = min(gx0 + 1, GRID_W - 1)
-                val wx = gxPos - gx0
-                fun g(gx: Int, gy: Int, c: Int): Float = grid[(gy * GRID_W + gx) * 2 + c]
-                val gx = (g(gx0, gy0, 0) * (1 - wy) * (1 - wx) +
-                    g(gx1, gy0, 0) * (1 - wy) * wx +
-                    g(gx0, gy1, 0) * wy * (1 - wx) +
-                    g(gx1, gy1, 0) * wy * wx)
-                val gy = (g(gx0, gy0, 1) * (1 - wy) * (1 - wx) +
-                    g(gx1, gy0, 1) * (1 - wy) * wx +
-                    g(gx0, gy1, 1) * wy * (1 - wx) +
-                    g(gx1, gy1, 1) * wy * wx)
-                val sx = ((gx + 1f) / 2f * (w - 1)).toDouble()
-                val sy = ((gy + 1f) / 2f * (h - 1)).toDouble()
-                outPx[y * w + x] = sampleBilinear(srcPx, w, h, sx, sy)
-            }
+            val gxPos = if (w > 1) x.toFloat() / (w - 1) * (GRID_W - 1) else 0f
+            val gx0 = floor(gxPos).toInt().coerceIn(0, GRID_W - 1)
+            val gx1 = min(gx0 + 1, GRID_W - 1)
+            val wx = gxPos - gx0
+            fun g(gx: Int, gy: Int): Float = grid[(gy * GRID_W + gx) * 2 + c]
+            return g(gx0, gy0) * (1 - wy) * (1 - wx) + g(gx1, gy0) * (1 - wy) * wx +
+                g(gx0, gy1) * wy * (1 - wx) + g(gx1, gy1) * wy * wx
         }
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.setPixels(outPx, 0, w, 0, 0, w, h)
+        val stripH = 96
+        var y0 = 0
+        while (y0 < h) {
+            val rows = min(stripH, h - y0)
+            // Source rows this strip can sample (grid y extremes).
+            var minSy = h - 1; var maxSy = 0
+            for (y in y0 until y0 + rows step 8) {
+                for (x in 0 until w step 32) {
+                    val sy = ((gridAt(x, y, 1) + 1f) / 2f * (h - 1)).toInt()
+                    if (sy < minSy) minSy = sy
+                    if (sy > maxSy) maxSy = sy
+                }
+            }
+            minSy = max(0, minSy - 2); maxSy = min(h - 1, maxSy + 2)
+            val srcRows = maxSy - minSy + 1
+            val srcPx = IntArray(w * srcRows)
+            src.getPixels(srcPx, 0, w, 0, minSy, w, srcRows)
+            val outPx = IntArray(w * rows)
+            for (y in 0 until rows) {
+                for (x in 0 until w) {
+                    val sx = ((gridAt(x, y0 + y, 0) + 1f) / 2f * (w - 1)).toDouble()
+                    val sy = ((gridAt(x, y0 + y, 1) + 1f) / 2f * (h - 1)).toDouble()
+                    outPx[y * w + x] = sampleBilinear(
+                        srcPx, w, srcRows, sx, sy - minSy)
+                }
+            }
+            out.setPixels(outPx, 0, w, 0, y0, w, rows)
+            y0 += rows
+        }
         return out
     }
+
 }

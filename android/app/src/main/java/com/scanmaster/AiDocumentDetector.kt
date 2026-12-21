@@ -2,6 +2,7 @@ package com.scanmaster
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -132,15 +133,84 @@ object AiDocumentDetector {
     fun detectLive(bitmap: Bitmap): DocumentDetector.Result? =
         detect(bitmap, liveModel())
 
-    /** Final capture/import detection: cascade by confidence. */
+    /**
+     * Final capture/import detection (v4.9.2): strongest practical
+     * offline ensemble. No open model stronger than DocAligner
+     * FastViT-SA24 (SmartDoc JI 0.9937, Apache-2.0) is available to
+     * bundle, so all three DocAligner models vote, SA24 additionally
+     * runs on horizontally/vertically flipped copies (test-time
+     * augmentation, corners mapped back), agreeing quads are fused by
+     * confidence-weighted averaging and outliers are rejected. This
+     * cancels single-model corner jitter instead of trusting the
+     * first confident cascade hit.
+     */
     fun detectFinal(bitmap: Bitmap): DocumentDetector.Result? {
-        var best: DocumentDetector.Result? = null
-        for (model in finalCascade()) {
-            val r = detect(bitmap, model) ?: continue
-            if (best == null || r.confidence > best.confidence) best = r
-            if (r.confidence >= 0.92f) break
+        data class Vote(val quad: FloatArray, val weight: Float, val conf: Float)
+        val votes = ArrayList<Vote>()
+        fun add(r: DocumentDetector.Result?, w: Float) {
+            if (r != null) votes.add(Vote(r.quad, w * r.confidence, r.confidence))
         }
-        return best
+        for (model in finalCascade()) {
+            val w = when (model) { Model.SA24 -> 3f; Model.T8 -> 2f; Model.LC100 -> 1f }
+            add(detect(bitmap, model), w)
+            if (model == Model.SA24 && mode != "fast") {
+                for ((sx, sy) in listOf(-1f to 1f, 1f to -1f)) {
+                    try {
+                        val m = Matrix().apply { postScale(sx, sy) }
+                        val flipped = Bitmap.createBitmap(bitmap, 0, 0,
+                            bitmap.width, bitmap.height, m, true)
+                        val r = detect(flipped, model)
+                        if (flipped !== bitmap) flipped.recycle()
+                        if (r != null) {
+                            // Map corners back: hflip TL<->TR, BL<->BR;
+                            // vflip TL<->BL, TR<->BR.
+                            val q = r.quad; val out = FloatArray(8)
+                            val order = if (sx < 0) intArrayOf(1, 0, 3, 2)
+                                        else intArrayOf(3, 2, 1, 0)
+                            for (i in 0 until 4) {
+                                val src = order[i]
+                                out[i * 2] = if (sx < 0) 1f - q[src * 2] else q[src * 2]
+                                out[i * 2 + 1] = if (sy < 0) 1f - q[src * 2 + 1] else q[src * 2 + 1]
+                            }
+                            if (geometrySane(out)) add(
+                                DocumentDetector.Result(out, true, r.confidence), w)
+                        }
+                    } catch (t: Throwable) { /* TTA is optional */ }
+                }
+            }
+        }
+        if (votes.isEmpty()) return null
+        if (votes.size == 1) return DocumentDetector.Result(
+            votes[0].quad, true, votes[0].conf)
+        // Cluster by mean corner distance; keep the heaviest cluster.
+        fun dist(a: FloatArray, b: FloatArray): Float {
+            var d = 0f
+            for (i in 0 until 4) d += hypot(a[i*2]-b[i*2], a[i*2+1]-b[i*2+1])
+            return d / 4f
+        }
+        var bestCluster: List<Vote> = listOf(votes.maxByOrNull { it.weight }!!)
+        var bestWeight = -1f
+        for (seed in votes) {
+            val cluster = votes.filter { dist(it.quad, seed.quad) < 0.035f }
+            val w = cluster.sumOf { it.weight.toDouble() }.toFloat()
+            if (w > bestWeight) { bestWeight = w; bestCluster = cluster }
+        }
+        val totalW = bestCluster.sumOf { it.weight.toDouble() }.toFloat()
+        val fused = FloatArray(8)
+        for (v in bestCluster) for (i in 0 until 8)
+            fused[i] += v.quad[i] * v.weight / totalW
+        if (!geometrySane(fused)) {
+            val top = bestCluster.maxByOrNull { it.weight }!!
+            return DocumentDetector.Result(top.quad, true, top.conf)
+        }
+        val meanConf = bestCluster.sumOf { (it.conf * it.weight).toDouble() }
+            .toFloat() / totalW
+        // Agreement of independent votes raises calibrated confidence;
+        // a lone surviving cluster keeps its own confidence.
+        val agreement = bestCluster.size.toFloat() / votes.size
+        val conf = (meanConf + 0.04f * agreement * (bestCluster.size - 1))
+            .coerceIn(0f, 0.99f)
+        return DocumentDetector.Result(fused, true, conf)
     }
 
     @Synchronized

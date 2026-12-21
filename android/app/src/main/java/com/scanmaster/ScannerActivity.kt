@@ -578,7 +578,7 @@ class ScannerActivity : AppCompatActivity() {
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(38), dp(14), dp(14))
+            setPadding(dp(14), dp(38), dp(14), dp(52))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -650,7 +650,7 @@ class ScannerActivity : AppCompatActivity() {
                 setPadding(dp(14), dp(9), dp(14), dp(9))
                 minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(46))
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
                     .apply { setMargins(dp(3), 0, dp(3), 0) }
                 setOnClickListener { if (!busy) fn() }
             }
@@ -1817,7 +1817,7 @@ class ScannerActivity : AppCompatActivity() {
                     "dewarp" -> {
                         val out = dewarpFile(page.basePath)
                             ?: throw IllegalStateException(
-                                "نموذج فك الانحناء غير متاح على الجهاز ده")
+                                "فك الانحناء ما كملش المرة دي — الصفحة زي ما هي، جرّب تاني")
                         page.basePath = out
                         page.dewarped = true
                         page.path = applyFilterLayer(page)
