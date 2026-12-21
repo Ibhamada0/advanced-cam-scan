@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.8.2';
+const APP_VERSION = '4.9';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -513,6 +513,10 @@ export default function App() {
   const [ocrFixBusy, setOcrFixBusy] = useState('');
   const [wordEdit, setWordEdit] = useState<{page: number; index: number; text: string} | null>(null);
   const [barcodeResult, setBarcodeResult] = useState<any | null>(null);
+  const [eraser, setEraser] = useState<null | {path: string; onDone: (p: string) => void}>(null);
+  const [eraseRect, setEraseRect] = useState<number[] | null>(null);
+  const [eraseBox, setEraseBox] = useState({w: 1, h: 1});
+  const [eraseAspect, setEraseAspect] = useState(0.75);
   const [scanSheet, setScanSheet] = useState(false);
   const [batchFlow, setBatchFlow] = useState<{paths: string[]; paused: boolean} | null>(null);
   const batchStopRef = useRef(false);
@@ -1407,6 +1411,56 @@ export default function App() {
     } finally { setBusy(''); }
   }, [ocrLang]);
 
+
+  const exportTableExcel = useCallback(async (doc: Doc) => {
+    setBusy('جارٍ استخراج الجدول إلى Excel…');
+    try {
+      for (let i = 0; i < doc.pages.length; i++) {
+        const raw: string = await Native.extractTableToExcel(doc.pages[i], ocrLang, doc.title);
+        const r = JSON.parse(raw);
+        if (r.found && r.xlsxPath) {
+          setBusy('');
+          showToast(`وجدنا جدول ${r.rows}×${r.cols} في صفحة ${i + 1}`);
+          await Native.shareFile(r.xlsxPath, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+          return;
+        }
+      }
+      setBusy('');
+      Alert.alert('استخراج جدول', 'لم نجد جدولًا واضحًا في صفحات المستند. جرّب صفحة جدول محددة الحواف ومستقيمة.');
+    } catch (e: any) { setBusy(''); Alert.alert('تعذر استخراج الجدول', String(e?.message || e)); }
+  }, [ocrLang, showToast]);
+
+  const readDocMrz = useCallback(async (doc: Doc) => {
+    setBusy('جارٍ قراءة MRZ الباسبور/البطاقة…');
+    try {
+      let best: any = null;
+      for (const page of doc.pages) {
+        const r = JSON.parse(await Native.readMrz(page));
+        if (r.found && (!best || r.score > best.score)) best = r;
+        if (best?.valid) break;
+      }
+      setBusy('');
+      if (!best?.found) {
+        Alert.alert('قراءة MRZ', 'لم نجد أسطر MRZ واضحة. صوّر صفحة بيانات الباسبور أو ظهر البطاقة مستوية وبدون لمعة.');
+        return;
+      }
+      const lines = [
+        `النوع: ${best.format} ${best.documentType || ''}`,
+        best.surname || best.givenNames ? `الاسم: ${best.givenNames || ''} ${best.surname || ''}` : '',
+        best.documentNumber ? `رقم المستند: ${best.documentNumber}` : '',
+        best.nationality ? `الجنسية: ${best.nationality}` : '',
+        best.dateOfBirthIso ? `الميلاد: ${best.dateOfBirthIso}` : '',
+        best.sex ? `الجنس: ${best.sex}` : '',
+        best.expiryDateIso ? `الانتهاء: ${best.expiryDateIso}` : '',
+        best.valid ? '✅ أرقام التحقق سليمة' : '⚠️ أرقام التحقق غير مكتملة — راجع البيانات بنفسك',
+      ].filter(Boolean).join('\n');
+      Alert.alert('بيانات MRZ (على الجهاز فقط)', lines, [
+        {text: 'نسخ', onPress: () => Native.setClipboard(lines).catch(() => {})},
+        {text: 'تمام'},
+      ]);
+    } catch (e: any) { setBusy(''); Alert.alert('تعذرت قراءة MRZ', String(e?.message || e)); }
+  }, []);
+
   const performExport = useCallback(async (action: 'share' | 'save' | 'print') => {
     const doc = exportDoc;
     if (!doc) return;
@@ -1453,6 +1507,16 @@ export default function App() {
           file = await Native.createZip(files, names, doc.title);
           mime = 'application/zip'; fileName = `${doc.title}.zip`;
         }
+      } else if (exportFormat === 'xlsx') {
+        let found: any = null;
+        for (let i = 0; i < doc.pages.length && !found; i++) {
+          const r = JSON.parse(await Native.extractTableToExcel(doc.pages[i], ocrLang, doc.title));
+          if (r.found && r.xlsxPath) found = r;
+        }
+        if (!found) throw new Error('لم نجد جدولًا واضحًا في صفحات المستند');
+        file = found.xlsxPath;
+        mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+        fileName = `${doc.title}.xlsx`;
       } else if (exportFormat === 'txt' || exportFormat === 'docx') {
         const text = await getOcrBundle(doc);
         file = await Native.createTextExport(
@@ -1498,7 +1562,7 @@ export default function App() {
     }
   }, [docxImages, exportDoc, exportFormat, exportOrientation, exportPageSize,
       exportPassword, exportPassword2, exportQuality, exportSearchable,
-      getOcrBundle, makeDocPdf, showToast]);
+      getOcrBundle, makeDocPdf, ocrLang, showToast]);
 
 
   const deleteDoc = useCallback((doc: Doc) => {
@@ -2240,7 +2304,7 @@ export default function App() {
       <SettingRow icon="moon" title="الوضع الليلي" sub="مفتاح سريع — لا يتأثر بتغيير لون الثيم" value={darkMode} onToggle={toggleDark} />
       <View style={s.infoCard}>
         <Text style={s.infoTitle}>نماذج الذكاء الاصطناعي</Text>
-        <Text style={s.infoText}>ثلاثة نماذج DocAligner تعمل أوفلاين بالكامل داخل التطبيق، كل نموذج لمهمته: LCNet100 السريع (2.4MB) للتحديد الحي، FastViT-T8 المتوازن (3.6MB)، وFastViT-SA24 الأقوى (25MB) للقص النهائي بعد الالتقاط والاستيراد، مع محرك كلاسيكي احتياطي عند ضعف الثقة. وفك انحناء صفحات الكتاب والمستندات بنموذج UVDoc أوفلاين (حوالي 7.6MB) من مود الكتاب أو زر «فك انحناء» في المراجعة والتحرير.</Text>
+        <Text style={s.infoText}>ثلاثة نماذج DocAligner تعمل أوفلاين بالكامل داخل التطبيق، كل نموذج لمهمته: LCNet100 السريع (2.4MB) للتحديد الحي، FastViT-T8 المتوازن (3.6MB)، وFastViT-SA24 الأقوى (25MB) للقص النهائي بعد الالتقاط والاستيراد، مع محرك كلاسيكي احتياطي عند ضعف الثقة. وفك انحناء صفحات الكتاب والمستندات بنموذج AADD أوفلاين (حوالي 7.6MB، مع UVDoc احتياطي) من مود الكتاب أو زر «فك انحناء» في المراجعة والتحرير.</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
           {([['auto', 'تلقائي ذكي'], ['fast', 'سريع'], ['balanced', 'متوازن'], ['max', 'أقصى دقة']] as const).map(([key, label]) => (
             <Chip key={key} label={label} active={aiMode === key} onPress={() => {
@@ -2417,7 +2481,7 @@ export default function App() {
           تحديد زوايا المستند بثلاثة نماذج ذكاء اصطناعي DocAligner من DocsaidLab (Apache-2.0)
           تعمل أوفلاين بالكامل بمحرك TensorFlow Lite: LCNet100 (حوالي 2.4MB) للتحديد الحي السريع،
           FastViT-T8 (حوالي 3.6MB) للتوازن، وFastViT-SA24 الأقوى (حوالي 25MB) للقص النهائي،
-          مع اختيار الوضع من الإعدادات ومحرك كشف كلاسيكي احتياطي عند ضعف الثقة. فك انحناء الصفحات المنحنية بنموذج UVDoc من PaddlePaddle (Apache-2.0، حوالي 7.6MB TFLite) أوفلاين بالكامل. لا صور تُرفع لأي خادم.
+          مع اختيار الوضع من الإعدادات ومحرك كشف كلاسيكي احتياطي عند ضعف الثقة. فك انحناء الصفحات المنحنية بنموذج AADD (AAAI 2026، MIT، حوالي 7.6MB TFLite) مع UVDoc من PaddlePaddle (Apache-2.0) احتياطيًا، أوفلاين بالكامل. لا صور تُرفع لأي خادم.
         </Text>
       </View>
       <View style={s.infoCard}>
@@ -2640,6 +2704,8 @@ export default function App() {
           <ToolBtn icon="download" label="تصدير" onPress={() => openExport(doc, 'pdf')} />
           <ToolBtn icon="text" label="استخراج نص" onPress={() => ocrWholeDoc(doc)} />
           <ToolBtn icon="checkSquare" label="تصحيح OCR" onPress={() => openOcrFix(doc)} />
+          <ToolBtn icon="grid" label="جدول Excel" onPress={() => exportTableExcel(doc)} />
+          <ToolBtn icon="id" label="قراءة MRZ" onPress={() => readDocMrz(doc)} />
           <ToolBtn icon="share" label="رفع WebDAV" onPress={() => davUploadDoc(doc)} />
           <ToolBtn icon="image" label="استيراد" onPress={() => doImport(doc)} />
           <ToolBtn icon="extract" label="استخراج صفحات" onPress={() => { setExtractDoc(doc); setExtractSel([]); }} />
@@ -2796,6 +2862,16 @@ export default function App() {
             } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
             finally { setBusy(''); }
           }} />
+          <ToolBtn icon="wand" label="ظل ذكي AI" onPress={async () => {
+            setBusy('جارٍ إزالة الظل بالذكاء الاصطناعي…');
+            try {
+              const out: string = await Native.aiShadow(path, 1);
+              await replacePage(doc, pageIdx, out);
+              showToast('تمت إزالة الظل — تقدر تتراجع');
+            } catch (e) { showToast('تعذرت إزالة الظل — الصفحة كما هي'); }
+            finally { setBusy(''); }
+          }} />
+          <ToolBtn icon="wand" label="محو ذكي" onPress={() => { setEraseRect(null); setEraser({path, onDone: async (out: string) => { await replacePage(doc, pageIdx, out); showToast('تم المحو — تقدر تتراجع'); }}); }} />
           <ToolBtn icon="rotateL" label="تراجع" onPress={undoLastEdit} />
           <ToolBtn icon="flip" label="قلب أفقي" onPress={async () => {
             const out: string = await Native.transformImage(path, 0, true, false, 0, 0, 0, 0);
@@ -2849,6 +2925,26 @@ export default function App() {
           showToast('تم فك انحناء الصفحة');
         } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
         finally { setCamBusy(false); }
+      }},
+      {icon: 'wand', label: 'ظل ذكي AI', group: 'تحرير الصفحة', action: async () => {
+        if (!pg || camBusy) return; setCamBusy(true);
+        try {
+          const base: string = await Native.aiShadow(pg.basePath || pg.path, 1);
+          const updated = await applyReviewFilterTo({...pg, basePath: base}, pg.filter || 'original');
+          setCamPages(prev => prev.map((x, i) => i === camSel ? updated : x));
+          showToast('تمت إزالة الظل بالذكاء الاصطناعي');
+        } catch (e) { showToast('تعذرت إزالة الظل — الصفحة كما هي'); }
+        finally { setCamBusy(false); }
+      }},
+      {icon: 'wand', label: 'محو ذكي', group: 'تحرير الصفحة', action: () => {
+        if (!pg) return;
+        const target = pg;
+        setEraseRect(null);
+        setEraser({path: target.basePath || target.path, onDone: async (base: string) => {
+          const updated = await applyReviewFilterTo({...target, basePath: base}, target.filter || 'original');
+          setCamPages(prev => prev.map((x, i) => i === camSel ? updated : x));
+          showToast('تم المحو الذكي');
+        }});
       }},
       {icon: 'text', label: 'استخراج نص', group: 'نص وتوقيع', action: ocrReviewPage},
       {icon: 'signature', label: 'توقيع', group: 'نص وتوقيع', action: () => { setDrawTarget('review'); setStrokes([]); setDrawMode('signature'); }},
@@ -3815,7 +3911,7 @@ export default function App() {
             <ScrollView showsVerticalScrollIndicator={false}>
               <Text style={s.infoText}>الصيغة</Text>
               <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
-                {[['pdf', 'PDF'], ['docx', 'Word DOCX'], ['txt', 'TXT'], ['jpg', 'JPG'], ['png', 'PNG'], ['webp', 'WEBP'], ['zip', 'ZIP شامل']].map(([key, label]) => (
+                {[['pdf', 'PDF'], ['docx', 'Word DOCX'], ['xlsx', 'Excel جدول'], ['txt', 'TXT'], ['jpg', 'JPG'], ['png', 'PNG'], ['webp', 'WEBP'], ['zip', 'ZIP شامل']].map(([key, label]) => (
                   <Chip key={key} label={label} active={exportFormat === key} onPress={() => setExportFormat(key)} />
                 ))}
               </View>
@@ -3851,7 +3947,7 @@ export default function App() {
                   </View>
                 </Pressable>
               )}
-              {(exportFormat === 'docx' || exportFormat === 'txt' || exportFormat === 'zip') && (<>
+              {(exportFormat === 'docx' || exportFormat === 'txt' || exportFormat === 'xlsx' || exportFormat === 'zip') && (<>
                 <Text style={[s.infoText, {marginTop: 16}]}>لغة استخراج النص OCR</Text>
                 <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 9}}>
                   {OCR_LANGS.map(l => (
@@ -3902,6 +3998,65 @@ export default function App() {
             <Pressable style={[s.ghostBtn, {marginTop: 9}]} onPress={() => setExportDoc(null)}>
               <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
             </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+
+      <Modal visible={!!eraser} transparent animationType="slide" onRequestClose={() => setEraser(null)}>
+        <View style={s.sheetBackdrop}>
+          <View style={[s.sheet, {maxHeight: '92%'}]}>
+            <View style={s.sheetHandle} />
+            <Text style={s.sheetTitle}>محو ذكي</Text>
+            <Text style={s.infoText}>اسحب بإصبعك مستطيلًا فوق العنصر اللي عايز تمحيه (ختم، توقيع، ظل، كتابة). المحو بيرمم الخلفية، والنص اللي تحت المستطيل مش هيتسترجع. الأصل محفوظ وتقدر تتراجع.</Text>
+            <View
+              onLayout={e => setEraseBox({w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height})}
+              onTouchStart={e => {
+                const {locationX, locationY} = e.nativeEvent;
+                setEraseRect([locationX / eraseBox.w, locationY / eraseBox.h, locationX / eraseBox.w, locationY / eraseBox.h]);
+              }}
+              onTouchMove={e => {
+                const {locationX, locationY} = e.nativeEvent;
+                setEraseRect(prev => prev ? [prev[0], prev[1],
+                  Math.min(1, Math.max(0, locationX / eraseBox.w)),
+                  Math.min(1, Math.max(0, locationY / eraseBox.h))] : prev);
+              }}
+              style={{width: '100%', aspectRatio: eraseAspect, maxHeight: 520, marginTop: 12,
+                borderRadius: 14, overflow: 'hidden', backgroundColor: '#111'}}>
+              {eraser ? (
+                <Image source={{uri: 'file://' + eraser.path}} style={{width: '100%', height: '100%'}}
+                  resizeMode="stretch"
+                  onLoad={e => { const src: any = e.nativeEvent.source; if (src?.width && src?.height) setEraseAspect(src.width / src.height); }} />
+              ) : null}
+              {eraseRect ? (
+                <View pointerEvents="none" style={{position: 'absolute',
+                  left: Math.min(eraseRect[0], eraseRect[2]) * eraseBox.w,
+                  top: Math.min(eraseRect[1], eraseRect[3]) * eraseBox.h,
+                  width: Math.abs(eraseRect[2] - eraseRect[0]) * eraseBox.w,
+                  height: Math.abs(eraseRect[3] - eraseRect[1]) * eraseBox.h,
+                  borderWidth: 2, borderColor: '#ff5252', backgroundColor: 'rgba(255,82,82,0.25)'}} />
+              ) : null}
+            </View>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 16}}>
+              <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
+                if (!eraser || !eraseRect) { showToast('اسحب مستطيلًا فوق العنصر الأول'); return; }
+                const rect = [Math.min(eraseRect[0], eraseRect[2]), Math.min(eraseRect[1], eraseRect[3]),
+                  Math.max(eraseRect[0], eraseRect[2]), Math.max(eraseRect[1], eraseRect[3])];
+                if (rect[2] - rect[0] < 0.01 || rect[3] - rect[1] < 0.01) { showToast('المستطيل صغير قوي'); return; }
+                const target = eraser;
+                setEraser(null); setBusy('جارٍ المحو الذكي…');
+                try {
+                  const out: string = await Native.magicEraseRects(target.path, [rect]);
+                  target.onDone(out);
+                } catch (e: any) { Alert.alert('تعذر المحو', String(e?.message || e)); }
+                finally { setBusy(''); }
+              }}>
+                <Icon name="wand" size={18} color="#fff" /><Text style={s.primaryBtnText}>امحِ المنطقة</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setEraser(null)}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إلغاء</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>

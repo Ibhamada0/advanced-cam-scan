@@ -18,10 +18,13 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Offline PP-OCRv5 (PaddlePaddle/PaddleOCR, Apache-2.0) text extraction:
- * PP-OCRv5_mobile_det line detection + arabic_PP-OCRv5_mobile_rec /
- * en_PP-OCRv5_mobile_rec recognition, converted ONNX → TFLite with
- * dynamic-range (int8 weight) quantization and bundled in assets.
+ * Offline PP-OCR (PaddlePaddle/PaddleOCR, Apache-2.0) text extraction:
+ * PP-OCRv6_tiny_det line detection + PP-OCRv6_tiny_rec recognition for
+ * English/Latin/digits (v6 has no Arabic in its dictionary), and
+ * arabic_PP-OCRv5_mobile_rec for Arabic — still the newest official
+ * Arabic recognizer. PP-OCRv5_mobile_det / en_PP-OCRv5_mobile_rec stay
+ * bundled as automatic fallbacks if a v6 model fails to load or run.
+ * Converted ONNX → TFLite with dynamic-range (int8 weight) quantization.
  * Inference is fully on-device; no network at runtime.
  *
  * Models load lazily on first OCR use — never at app launch — and every
@@ -216,20 +219,35 @@ object PpOcrEngine {
     // ---------- detection (DBNet probability map) ----------
 
     private fun detectLines(bitmap: Bitmap): List<FloatArray>? {
-        val interp = interpreter("ppocr_det.tflite") ?: return null
+        // PP-OCRv6 tiny first (official DB params thresh 0.2 / box 0.45 /
+        // unclip 1.4); PP-OCRv5 mobile fallback (0.3 / 0.55 / 1.5).
+        detectWith("ppocr6_det_tiny.tflite", bitmap, 0.2f, 0.45, 1.4f)?.let {
+            if (it.isNotEmpty()) return it
+        }
+        return detectWith("ppocr_det.tflite", bitmap, 0.3f, 0.55, 1.5f)
+    }
+
+    private fun detectWith(
+        asset: String, bitmap: Bitmap,
+        thresh: Float, boxScore: Double, unclipRatio: Float
+    ): List<FloatArray>? {
+        val interp = interpreter(asset) ?: return null
         return try {
-            runDetect(interp, bitmap)
+            runDetect(interp, bitmap, thresh, boxScore, unclipRatio)
         } catch (t: Throwable) {
-            dropInterpreter("ppocr_det.tflite")
-            val retry = interpreter("ppocr_det.tflite") ?: return null
-            try { runDetect(retry, bitmap) } catch (t2: Throwable) {
-                failed.add("ppocr_det.tflite")
+            dropInterpreter(asset)
+            val retry = interpreter(asset) ?: return null
+            try { runDetect(retry, bitmap, thresh, boxScore, unclipRatio) } catch (t2: Throwable) {
+                failed.add(asset)
                 null
             }
         }
     }
 
-    private fun runDetect(interp: Interpreter, bitmap: Bitmap): List<FloatArray> {
+    private fun runDetect(
+        interp: Interpreter, bitmap: Bitmap,
+        thresh: Float, boxScore: Double, unclipRatio: Float
+    ): List<FloatArray> {
         val w0 = bitmap.width
         val h0 = bitmap.height
         val scale = DET_SIZE.toFloat() / max(w0, h0)
@@ -261,9 +279,9 @@ object PpOcrEngine {
         val prob = FloatArray(DET_SIZE * DET_SIZE)
         output.asFloatBuffer().get(prob)
 
-        // Connected components over prob > 0.3 (DB thresh).
+        // Connected components over prob > thresh (DB thresh).
         val mask = BooleanArray(DET_SIZE * DET_SIZE)
-        for (i in prob.indices) mask[i] = prob[i] > 0.3f
+        for (i in prob.indices) mask[i] = prob[i] > thresh
         val label = IntArray(DET_SIZE * DET_SIZE) { -1 }
         val boxes = ArrayList<FloatArray>()
         val stack = IntArray(DET_SIZE * DET_SIZE)
@@ -287,14 +305,14 @@ object PpOcrEngine {
             }
             if (points.size < 20) continue
             val score = probSum / points.size
-            if (score < 0.55) continue
+            if (score < boxScore) continue
             val pts = FloatArray(points.size * 2)
             for ((idx, i) in points.withIndex()) {
                 pts[idx * 2] = (i % DET_SIZE).toFloat()
                 pts[idx * 2 + 1] = (i / DET_SIZE).toFloat()
             }
             val rect = minAreaRect(pts) ?: continue
-            val expanded = unclip(rect, 1.5f)
+            val expanded = unclip(rect, unclipRatio)
             val ordered = orderQuad(expanded)
             val w = hypot(ordered[2] - ordered[0], ordered[3] - ordered[1])
             val h = hypot(ordered[6] - ordered[0], ordered[7] - ordered[1])
@@ -527,6 +545,16 @@ object PpOcrEngine {
         return RecResult(sb.toString(), conf, charX)
     }
 
+    /**
+     * English/Latin/digit recognition: PP-OCRv6 tiny first, PP-OCRv5
+     * English as fallback when v6 fails to load/run or reads nothing.
+     */
+    private fun recognizeEnglish(crop: Bitmap): RecResult? {
+        val v6 = recognize("ppocr6_rec_en_tiny.tflite", "ppocr6_dict_en.txt", crop)
+        if (v6 != null && v6.text.isNotBlank()) return v6
+        return recognize("ppocr_rec_en.tflite", "ppocr_dict_en.txt", crop) ?: v6
+    }
+
     private fun isArabicChar(c: Char): Boolean =
         c in '\u0600'..'\u06FF' || c in '\u0750'..'\u077F' ||
             c in '\u08A0'..'\u08FF' || c in '\uFB50'..'\uFDFF' || c in '\uFE70'..'\uFEFF'
@@ -554,25 +582,32 @@ object PpOcrEngine {
             if (c == ' ') flush() else { word.append(c); wordX.add(ar.charX.getOrElse(i) { 0.5f }) }
         }
         flush()
-        // Digit/Latin tokens from the English pass (Arabic model drops them).
-        if (en != null) {
-            var tok = StringBuilder()
-            var tokX = ArrayList<Float>()
-            fun flushEn() {
-                val t = tok.toString()
-                if (t.any { it.isDigit() } || t.length >= 2) {
-                    val x0 = (tokX.minOrNull() ?: 0f).coerceIn(0f, 1f)
-                    val x1 = (tokX.maxOrNull() ?: 1f).coerceIn(0f, 1f)
+        // Digit runs from the English pass (Arabic model drops them).
+        // Only digit runs are merged: the v6 multilingual recognizer
+        // hallucinates Latin/CJK letters over Arabic script, and merging
+        // whole tokens would pollute the line. Separators inside a run
+        // (1,250.50 / 20/12) are kept; a lone single digit is noise, and
+        // runs are only trusted when the English pass is confident
+        // (true digit lines scored 0.61-0.75, hallucinated runs <=0.57
+        // on the generated Arabic scenes).
+        if (en != null && en.confidence >= 0.60f) {
+            var run = StringBuilder()
+            var runX = ArrayList<Float>()
+            fun flushRun() {
+                val t = run.toString().trim('.', ',', '/', '-')
+                if (t.count { it.isDigit() } >= 2) {
+                    val x0 = (runX.minOrNull() ?: 0f).coerceIn(0f, 1f)
+                    val x1 = (runX.maxOrNull() ?: 1f).coerceIn(0f, 1f)
                     tokens.add(WordSpan(t, min(x0, x1), max(x0, x1)))
                 }
-                tok = StringBuilder(); tokX = ArrayList()
+                run = StringBuilder(); runX = ArrayList()
             }
             for ((i, c) in en.text.withIndex()) {
-                if (c.isLetterOrDigit() && !isArabicChar(c)) {
-                    tok.append(c); tokX.add(en.charX.getOrElse(i) { 0.5f })
-                } else flushEn()
+                if (c.isDigit() || (c in ".,/-" && run.isNotEmpty())) {
+                    run.append(c); runX.add(en.charX.getOrElse(i) { 0.5f })
+                } else flushRun()
             }
-            flushEn()
+            flushRun()
         }
         // RTL line: logical order is right-to-left by x position. Widen
         // single-char spans a little so word boxes stay usable.
@@ -610,11 +645,12 @@ object PpOcrEngine {
         val wantEn = lang != "ara"
         val ar = if (wantAr) recognize("ppocr_rec_ar.tflite", "ppocr_dict_ar.txt", crop) else null
         // English pass also recovers digits inside Arabic lines.
-        val en = recognize("ppocr_rec_en.tflite", "ppocr_dict_en.txt", crop)
+        val en = recognizeEnglish(crop)
         val arText = ar?.text ?: ""
         val arabicChars = arText.count { isArabicChar(it) }
         val enText = en?.text?.trim() ?: ""
-        val latinChars = enText.count { it.isLetter() && !isArabicChar(it) }
+        // ASCII letters only: v6 hallucinates other scripts over Arabic.
+        val latinChars = enText.count { it in 'a'..'z' || it in 'A'..'Z' }
         return when {
             wantAr && arabicChars >= 2 && arabicChars >= latinChars -> {
                 val (text, spans) = arabicLogical(ar!!, en)

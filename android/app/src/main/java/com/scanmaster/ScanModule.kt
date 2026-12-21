@@ -2224,6 +2224,157 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     }
 
 
+    // ---------- tables (SLANet_plus) + MRZ (ICAO 9303) ----------
+
+    /**
+     * Table extraction as JSON string:
+     * {found, engine, score, rows, cols, rtl, html, grid:[[text]],
+     *  cells:[{row,col,rowSpan,colSpan,header,text,x,y,w,h}]}
+     * SLANet_plus structure + PP-OCRv5 words; geometric OCR fallback when
+     * the model is unavailable. found=false when no real table is present.
+     */
+    @ReactMethod
+    fun extractTable(path: String, lang: String, promise: Promise) {
+        Thread {
+            try {
+                TableEngine.init(reactContext)
+                val bmp = loadBitmap(path, 2600)
+                val result = TableEngine.extract(bmp, lang)
+                promise.resolve(TableEngine.toJson(result))
+            } catch (t: Throwable) {
+                promise.reject("TABLE_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    /**
+     * Same as extractTable, plus writes a real .xlsx (merged spans, header
+     * style, RTL for Arabic) into the exports cache; JSON gains xlsxPath
+     * ("" when no table was found or the write failed).
+     */
+    @ReactMethod
+    fun extractTableToExcel(path: String, lang: String, name: String, promise: Promise) {
+        Thread {
+            try {
+                TableEngine.init(reactContext)
+                val bmp = loadBitmap(path, 2600)
+                val result = TableEngine.extract(bmp, lang)
+                var xlsxPath = ""
+                if (result.found) {
+                    val out = File(exportDir(), "${safeName(name)}.xlsx")
+                    val ok = ExcelExport.writeXlsx(
+                        out, TableEngine.toExcelCells(result),
+                        safeName(name), result.rtl
+                    )
+                    if (ok) xlsxPath = out.absolutePath
+                }
+                promise.resolve(TableEngine.toJson(result, xlsxPath))
+            } catch (t: Throwable) {
+                promise.reject("TABLE_EXCEL_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    /**
+     * Passport / ID MRZ from a page image as JSON string (see MrzParser):
+     * {found, format, documentType, issuingCountry, surname, givenNames,
+     *  documentNumber, nationality, dateOfBirth, dateOfBirthIso, sex,
+     *  expiryDate, expiryDateIso, optionalData, valid, score,
+     *  checks:[{name,expected,actual,ok}], rawLines, correctedLines,
+     *  corrections}
+     * English OCR on the full page plus a bottom-strip retry (MRZ sits at
+     * the bottom); the better-scoring parse wins.
+     */
+    @ReactMethod
+    fun readMrz(path: String, promise: Promise) {
+        Thread {
+            try {
+                PpOcrEngine.init(reactContext)
+                val bmp = loadBitmap(path, 2600)
+                var best = MrzParser.parse(ocrPlainText(bmp))
+                if (!best.valid) {
+                    try {
+                        val stripH = (bmp.height * 0.42f).toInt().coerceAtLeast(1)
+                        val strip = Bitmap.createBitmap(
+                            bmp, 0, bmp.height - stripH, bmp.width, stripH
+                        )
+                        val retry = MrzParser.parse(ocrPlainText(strip))
+                        if (retry.valid || retry.score > best.score) best = retry
+                    } catch (t: Throwable) {
+                    }
+                }
+                if (!best.found) {
+                    val fallback = MrzParser.parse(runOcr(path, "eng"))
+                    if (fallback.valid || fallback.score > best.score) best = fallback
+                }
+                promise.resolve(MrzParser.toJson(best))
+            } catch (t: Throwable) {
+                promise.reject("MRZ_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    /** Parse MRZ from raw OCR text (same JSON as readMrz). */
+    @ReactMethod
+    fun parseMrzText(text: String, promise: Promise) {
+        Thread {
+            try {
+                promise.resolve(MrzParser.toJson(MrzParser.parse(text)))
+            } catch (t: Throwable) {
+                promise.reject("MRZ_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    /** PP-OCRv5 plain text for one bitmap ("" on any failure). */
+    private fun ocrPlainText(bmp: Bitmap): String {
+        return try {
+            PpOcrEngine.ocr(bmp, "eng") ?: ""
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
+
+    // ---------- AI shadow removal (GCDRNet) + classical magic eraser ----------
+
+    /** GCDRNet shadow removal; falls back to the classical shadow mode. */
+    @ReactMethod
+    fun aiShadow(path: String, strength: Double, promise: Promise) {
+        Thread {
+            try {
+                GcdrShadow.init(reactContext)
+                val src = loadBitmap(path)
+                val out = GcdrShadow.enhance(src, strength.toFloat())
+                    ?: enhanceModeBitmap(src, "shadow", 0.95f)
+                promise.resolve(saveBitmap(out, "aishadow"))
+            } catch (t: Throwable) {
+                promise.reject("AI_SHADOW_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
+    /** Classical magic eraser over normalized rects [[x0,y0,x1,y1], ...]. */
+    @ReactMethod
+    fun magicEraseRects(path: String, rects: ReadableArray, promise: Promise) {
+        Thread {
+            try {
+                val list = (0 until rects.size()).map { i ->
+                    val r = rects.getArray(i)!!
+                    floatArrayOf(
+                        r.getDouble(0).toFloat(), r.getDouble(1).toFloat(),
+                        r.getDouble(2).toFloat(), r.getDouble(3).toFloat()
+                    )
+                }
+                val out = MagicEraser.eraseRects(loadBitmap(path), list)
+                    ?: throw IllegalStateException("لم يتم تحديد أي منطقة للمحو")
+                promise.resolve(saveBitmap(out, "erased"))
+            } catch (t: Throwable) {
+                promise.reject("ERASE_FAILED", t.message, t as? Exception)
+            }
+        }.start()
+    }
+
     companion object {
         private const val REQ_SCAN = 7301
         private const val REQ_PICK = 7302
