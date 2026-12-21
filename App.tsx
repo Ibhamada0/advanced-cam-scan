@@ -47,7 +47,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.8.1';
+const APP_VERSION = '4.8.2';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -88,7 +88,8 @@ function cleanNotes(body: string): string {
 
 type OcrWord = {t: string; c: number; x: number; y: number; w: number; h: number; edited?: boolean};
 type OcrPageData = {text: string; words: OcrWord[]; correctedAt?: number};
-type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean; ocrPages?: (OcrPageData | null)[]};
+type PageMeta = {original?: string; corners?: number[]; filter?: string};
+type Doc = {id: string; title: string; folder: string; createdAt: number; updatedAt: number; pages: string[]; favorite: boolean; ocrPages?: (OcrPageData | null)[]; pageMeta?: PageMeta[]};
 type Screen = 'home' | 'documents' | 'folders' | 'settings' | 'doc' | 'edit' | 'about' | 'tools' | 'account' | 'review';
 type ReviewAfter = 'pdf' | 'word' | 'ocr' | null;
 type Filter = 'original' | 'magic' | 'document' | 'enhance' | 'photo' | 'vivid' | 'warm' | 'cool' | 'gray' | 'bw' | 'sepia' | 'invert';
@@ -1192,9 +1193,11 @@ export default function App() {
       setBusy('جارٍ الحفظ وإنشاء PDF قابل للبحث…');
       const id = `doc_${Date.now()}`;
       const stored: string[] = await Native.storePages(id, pages.map(pg => pg.path));
+      const storedOrig: string[] = await Native.storePages(id, pages.map(pg => pg.originalPath || pg.path));
       const doc: Doc = {
         id, title: autoTitle(), folder: 'شخصي',
         createdAt: Date.now(), updatedAt: Date.now(), pages: stored, favorite: false,
+        pageMeta: pages.map((pg, i) => ({original: storedOrig[i], corners: pg.corners || [], filter: pg.filter || 'original'})),
       };
       setDocs(prev => [doc, ...prev]);
       const pdf = await makeDocPdf(doc, {searchable: true});
@@ -1616,7 +1619,9 @@ export default function App() {
         const finalPaths = !anyFilter && (reviewImported ? autoEnhance : autoEnhanceScanned)
           ? await enhanceAll(paths) : paths;
         const stored: string[] = await Native.storePages(target.id, finalPaths);
-        savedDoc = {...target, title, pages: [...target.pages, ...stored], updatedAt: Date.now()};
+        const storedOrig: string[] = await Native.storePages(target.id, camPages.map(pg => pg.originalPath || pg.path));
+        const newMeta = camPages.map((pg, i) => ({original: storedOrig[i], corners: pg.corners || [], filter: pg.filter || 'original'}));
+        savedDoc = {...target, title, pages: [...target.pages, ...stored], pageMeta: [...(target.pageMeta || target.pages.map(() => ({}))), ...newMeta], updatedAt: Date.now()};
         setDocs(prev => prev.map(d => d.id === target.id ? savedDoc : d));
         showToast(`أُضيفت ${stored.length} صفحة إلى «${title}»`);
       } else {
@@ -1624,9 +1629,11 @@ export default function App() {
           ? await enhanceAll(paths) : paths;
         const id = `doc_${Date.now()}`;
         const stored: string[] = await Native.storePages(id, finalPaths);
+        const storedOrig: string[] = await Native.storePages(id, camPages.map(pg => pg.originalPath || pg.path));
         savedDoc = {
           id, title, folder: reviewFolder === 'الكل' ? 'شخصي' : reviewFolder,
           createdAt: Date.now(), updatedAt: Date.now(), pages: stored, favorite: false,
+          pageMeta: camPages.map((pg, i) => ({original: storedOrig[i], corners: pg.corners || [], filter: pg.filter || 'original'})),
         };
         setDocs(prev => [savedDoc, ...prev]);
         showToast(`تم حفظ «${title}» (${stored.length} صفحة)`);
@@ -2481,7 +2488,7 @@ export default function App() {
       {icon: 'compress', label: 'ضغط PDF', color: '#E5484D', action: () => pickDocForTool('compress')},
       {icon: 'print', label: 'طباعة', color: '#475569', action: () => pickDocForTool('print')},
       {icon: 'wand', label: 'فلاتر وتحسين', color: '#DB2777', action: () => pickDocForTool('filter')},
-      {icon: 'crop', label: 'قص الزوايا', color: '#16A34A', action: () => pickDocForTool('crop')},
+      {icon: 'crop', label: 'تعديل القص', color: '#16A34A', action: () => pickDocForTool('crop')},
       {icon: 'edit', label: 'إعادة تسمية', color: '#B8860B', action: () => pickDocForTool('rename')},
     ],
     util: [
@@ -2669,10 +2676,18 @@ export default function App() {
     Native.deleteFile(replaced).catch(() => {});
     showToast('تم التراجع');
   };
+  const cropSourcePath = (doc: Doc | null, idx: number) =>
+    doc?.pageMeta?.[idx]?.original || doc?.pages[idx] || '';
   const openCrop = async (pathOverride?: string) => {
     setShowCrop(true);
-    const target = pathOverride || current?.pages[pageIdx];
+    const meta = current?.pageMeta?.[pageIdx];
+    const target = pathOverride || cropSourcePath(current, pageIdx);
     if (!target) return;
+    if (!pathOverride && meta?.corners?.length === 8) {
+      const c = meta.corners;
+      setCorners([[c[0],c[1]],[c[2],c[3]],[c[4],c[5]],[c[6],c[7]]]);
+      return;
+    }
     try {
       const r = await Native.detectCorners(target);
       const c = r?.corners;
@@ -2770,7 +2785,7 @@ export default function App() {
           }} />
           <ToolBtn icon="share" label="مشاركة JPG" onPress={() => Native.shareFile(path, 'image/jpeg').catch(() => {})} />
           <ToolBtn icon="sliders" label="ضبط احترافي" onPress={() => setShowAdjust(true)} />
-          <ToolBtn icon="crop" label="قص الزوايا" onPress={() => openCrop()} />
+          <ToolBtn icon="crop" label="تعديل القص" onPress={() => openCrop()} />
           <ToolBtn icon="wand" label="تحسين بريميوم" onPress={() => { setShowEnhance(true); setShowBefore(false); refreshEnhancePreview(enhanceMode, enhanceStrength); }} />
           <ToolBtn icon="book" label="فك انحناء" onPress={async () => {
             setBusy('جارٍ فك انحناء الصفحة…');
@@ -2812,7 +2827,7 @@ export default function App() {
     const reviewTools: {icon: string; label: string; danger?: boolean; action: () => void}[] = [
       {icon: 'camera', label: 'إعادة التقاط', action: () => openCamera(camMode, undefined, false, {reviewReturn: {kind: 'retake', index: camSel}})},
       {icon: 'rotateR', label: 'تدوير', action: rotateReviewPage},
-      {icon: 'crop', label: 'قص الزوايا', action: async () => {
+      {icon: 'crop', label: 'تعديل القص', action: async () => {
         if (pg?.corners?.length === 8) {
           setCorners([[pg.corners[0],pg.corners[1]],[pg.corners[2],pg.corners[3]],[pg.corners[4],pg.corners[5]],[pg.corners[6],pg.corners[7]]]);
         } else if (pg) {
@@ -3284,12 +3299,27 @@ export default function App() {
         <View style={s.sheetBackdrop}>
           <View style={[s.sheet, {maxHeight: '94%'}]}>
             <View style={s.sheetHandle} />
-            <Text style={s.sheetTitle}>قص الزوايا بدقة</Text>
+            <Text style={s.sheetTitle}>تعديل القص</Text>
             <Text style={[s.infoText, {marginBottom: 12}]}>اسحب الزوايا الأربع على حواف المستند.</Text>
             {camPages[camSel] ? (
               <CornerEditor uri={'file://' + camPages[camSel].originalPath} corners={corners} setCorners={setCorners} color={t.primary} />
             ) : null}
             <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={async () => {
+                const p = camPages[camSel]; if (!p) return;
+                try {
+                  const r = await Native.detectCorners(p.originalPath || p.path);
+                  const c = r?.corners;
+                  if (Array.isArray(c) && c.length === 8) setCorners([[c[0],c[1]],[c[2],c[3]],[c[4],c[5]],[c[6],c[7]]]);
+                } catch (e) {}
+              }}>
+                <Text style={{color: t.text, fontWeight: '800'}}>كشف تلقائي</Text>
+              </Pressable>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setCorners([[0.01,0.01],[0.99,0.01],[0.99,0.99],[0.01,0.99]])}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إطار كامل</Text>
+              </Pressable>
+            </View>
+            <View style={{flexDirection: 'row', gap: 9, marginTop: 9}}>
               <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]} onPress={async () => {
                 const p = camPages[camSel]; if (!p) return;
                 setCamBusy(true);
@@ -3911,17 +3941,23 @@ export default function App() {
         <View style={s.sheetBackdrop}>
           <View style={[s.sheet, {maxHeight: '94%'}]}>
             <View style={s.sheetHandle} />
-            <Text style={s.sheetTitle}>قص الزوايا بدقة</Text>
+            <Text style={s.sheetTitle}>تعديل القص</Text>
             <Text style={[s.infoText, {marginBottom: 12}]}>اسحب الزوايا الأربع على حواف المستند — يظهر مكبر أثناء السحب، وفيه هامش أمان حتى لا يُقص محتوى.</Text>
             {current ? (
-              <CornerEditor uri={'file://' + current.pages[pageIdx]} corners={corners} setCorners={setCorners} color={t.primary} />
+              <CornerEditor uri={'file://' + cropSourcePath(current, pageIdx)} corners={corners} setCorners={setCorners} color={t.primary} />
             ) : null}
             <View style={{flexDirection: 'row', gap: 9, marginTop: 14}}>
-              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => openCrop()}>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={async () => {
+                try {
+                  const r = await Native.detectCorners(cropSourcePath(current, pageIdx));
+                  const c = r?.corners;
+                  if (Array.isArray(c) && c.length === 8) setCorners([[c[0],c[1]],[c[2],c[3]],[c[4],c[5]],[c[6],c[7]]]);
+                } catch (e) {}
+              }}>
                 <Text style={{color: t.text, fontWeight: '800'}}>كشف تلقائي</Text>
               </Pressable>
-              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setCorners([[0.02,0.02],[0.98,0.02],[0.98,0.98],[0.02,0.98]])}>
-                <Text style={{color: t.text, fontWeight: '800'}}>إعادة</Text>
+              <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => setCorners([[0.01,0.01],[0.99,0.01],[0.99,0.99],[0.01,0.99]])}>
+                <Text style={{color: t.text, fontWeight: '800'}}>إطار كامل</Text>
               </Pressable>
             </View>
             <View style={{flexDirection: 'row', gap: 9, marginTop: 9}}>
@@ -3930,8 +3966,18 @@ export default function App() {
                 setBusy('جارٍ القص بتصحيح المنظور…');
                 try {
                   const flat = corners.flat();
-                  const out: string = await Native.perspectiveCrop(current.pages[pageIdx], flat);
+                  const meta = current.pageMeta?.[pageIdx];
+                  const src = cropSourcePath(current, pageIdx);
+                  let out: string = await Native.perspectiveCrop(src, flat);
+                  const f = meta?.filter || 'original';
+                  if (f !== 'original') {
+                    const tmp: CamPage = {path: out, originalPath: src, corners: flat, basePath: out, filter: 'original'};
+                    out = (await applyReviewFilterTo(tmp, f)).path;
+                  }
                   await replacePage(current, pageIdx, out);
+                  const pageMeta = [...(current.pageMeta || current.pages.map(() => ({})))];
+                  pageMeta[pageIdx] = {original: src, corners: flat, filter: f};
+                  updateDoc(current.id, {pageMeta});
                   setShowCrop(false);
                   showToast('تم القص — تقدر تتراجع من زر تراجع');
                 } catch (e: any) { Alert.alert('تعذر القص', String(e?.message || e)); }
