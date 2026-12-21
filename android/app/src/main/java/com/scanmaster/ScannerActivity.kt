@@ -1004,8 +1004,11 @@ class ScannerActivity : AppCompatActivity() {
     /** Dewarp one file; null when the model is unavailable/fails. */
     private fun dewarpFile(path: String): String? = try {
         AiDewarp.init(this)
-        val src = ScanProcessing.loadBitmap(path, 3200)
-        val out = try { AiDewarp.dewarp(this, src) } catch (t: Throwable) { null }
+        val src = ScanProcessing.loadBitmap(path, AiDewarp.MAX_WORK_DIM, AiDewarp.MAX_WORK_PIXELS)
+        val out = try { AiDewarp.dewarp(this, src) } catch (t: Throwable) {
+            android.util.Log.w("AiDewarp", "scanner dewarp failed: ${t.message}")
+            null
+        }
         if (out == null) {
             src.recycle(); null
         } else {

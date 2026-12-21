@@ -598,22 +598,10 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
         } catch (e: Exception) { bmp }
     }
 
-    private fun loadBitmap(path: String, maxDim: Int = 4200): Bitmap {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, opts)
-        var sample = 1
-        while (max(opts.outWidth, opts.outHeight) / (sample * 2) >= maxDim) sample *= 2
-        val o2 = BitmapFactory.Options().apply { inSampleSize = sample }
-        val decoded = BitmapFactory.decodeFile(path, o2) ?: throw IllegalArgumentException("صورة غير صالحة")
-        if (Build.VERSION.SDK_INT < 24) return decoded
-        return try {
-            val orientation = FileInputStream(path).use { input ->
-                ExifInterface(input).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-            }
-            applyExifOrientation(decoded, orientation)
-        } catch (e: Exception) { decoded }
-    }
+    // Exact-cap decode shared with ScanProcessing (v4.10): the old
+    // power-of-two-only version decoded up to ~2x the requested cap.
+    private fun loadBitmap(path: String, maxDim: Int = 4200, maxPixels: Long = 0L): Bitmap =
+        ScanProcessing.loadBitmap(path, maxDim, maxPixels)
 
     private fun saveBitmap(bmp: Bitmap, prefix: String): String {
         val dir = File(reactContext.cacheDir, "processed").apply { mkdirs() }
@@ -759,26 +747,37 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun applyFilter(path: String, filter: String, promise: Promise) {
         Thread {
+            var src: Bitmap? = null
+            var result: Bitmap? = null
             try {
-                val src = loadBitmap(path)
-                val result = when (filter) {
-                    "enhance" -> matrixFilter(src, contrastMatrix(1.12f, 6f, 0.97f))
-                    "gray" -> matrixFilter(src, contrastMatrix(1.08f, 4f, 0f))
-                    "bw" -> enhanceModeBitmap(src, "bw", 0.9f)
-                    "magic" -> enhanceModeBitmap(src, "natural", 0.8f)
-                    "noshadow" -> enhanceModeBitmap(src, "shadow", 0.95f)
-                    "deblur" -> enhanceModeBitmap(src, "deblur", 0.9f)
-                    "document" -> enhanceModeBitmap(src, "document", 0.85f)
-                    "photo" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.06f, 3f, 1.1f)), 0.25f)
-                    "vivid" -> sharpenBitmap(matrixFilter(src, contrastMatrix(1.12f, 2f, 1.32f)), 0.3f)
-                    "warm" -> temperatureFilter(src, 18f)
-                    "cool" -> temperatureFilter(src, -18f)
-                    "sepia" -> sepiaFilter(src)
-                    "invert" -> invertFilter(src)
-                    else -> src
+                // Filter layer cap (v4.10): exact 3600px / 10MP max so
+                // a huge base page cannot OOM the filter chain.
+                val loaded = loadBitmap(path, 3600, 10_000_000L)
+                src = loaded
+                val out = when (filter) {
+                    "enhance" -> matrixFilter(loaded, contrastMatrix(1.12f, 6f, 0.97f))
+                    "gray" -> matrixFilter(loaded, contrastMatrix(1.08f, 4f, 0f))
+                    "bw" -> enhanceModeBitmap(loaded, "bw", 0.9f)
+                    "magic" -> enhanceModeBitmap(loaded, "natural", 0.8f)
+                    "noshadow" -> enhanceModeBitmap(loaded, "shadow", 0.95f)
+                    "deblur" -> enhanceModeBitmap(loaded, "deblur", 0.9f)
+                    "document" -> enhanceModeBitmap(loaded, "document", 0.85f)
+                    "photo" -> sharpenBitmap(matrixFilter(loaded, contrastMatrix(1.06f, 3f, 1.1f)), 0.25f)
+                    "vivid" -> sharpenBitmap(matrixFilter(loaded, contrastMatrix(1.12f, 2f, 1.32f)), 0.3f)
+                    "warm" -> temperatureFilter(loaded, 18f)
+                    "cool" -> temperatureFilter(loaded, -18f)
+                    "sepia" -> sepiaFilter(loaded)
+                    "invert" -> invertFilter(loaded)
+                    else -> loaded
                 }
-                promise.resolve(saveBitmap(result, "page"))
-            } catch (e: Exception) { promise.reject("FILTER_FAILED", e.message, e) }
+                result = out
+                promise.resolve(saveBitmap(out, "page"))
+            } catch (t: Throwable) {
+                promise.reject("FILTER_FAILED", "تعذر تطبيق الفلتر: ${t.message}", t)
+            } finally {
+                try { if (result !== src) result?.recycle() } catch (t: Throwable) {}
+                try { src?.recycle() } catch (t: Throwable) {}
+            }
         }.start()
     }
 
@@ -1104,21 +1103,94 @@ class ScanModule(private val reactContext: ReactApplicationContext) :
     }
 
     /**
-     * Offline AI dewarp (UVDoc): flatten a curved book/document page.
-     * Rejects when the model is unavailable so JS keeps the original.
+     * Offline AI dewarp (AADD + UVDoc fallback): flatten a curved
+     * book/document page. Work is capped exactly at 2600px/6MP.
+     * Rejects with a stage code (DEWARP_LOAD/GRID/INFERENCE/REMAP/…)
+     * and an Arabic reason so JS keeps the original and can say why.
      */
     @ReactMethod
     fun dewarpPage(path: String, promise: Promise) {
         Thread {
+            var src: Bitmap? = null
+            var out: Bitmap? = null
             try {
-                val src = loadBitmap(path, 3200)
-                val out = AiDewarp.dewarp(reactContext, src)
-                if (out == null) {
-                    promise.reject("DEWARP_UNAVAILABLE", "نموذج فك الانحناء غير متاح على هذا الجهاز")
-                } else {
-                    promise.resolve(saveBitmap(out, "dewarp"))
+                src = loadBitmap(path, AiDewarp.MAX_WORK_DIM, AiDewarp.MAX_WORK_PIXELS)
+                out = AiDewarp.dewarp(reactContext, src)
+                promise.resolve(saveBitmap(out, "dewarp"))
+            } catch (e: AiDewarp.DewarpException) {
+                android.util.Log.w("AiDewarp", "dewarpPage stage=${e.stage}: ${e.message}")
+                promise.reject("DEWARP_${e.stage}", e.message, e)
+            } catch (t: Throwable) {
+                android.util.Log.w("AiDewarp", "dewarpPage failed: ${t.message}", t)
+                promise.reject("DEWARP_FAILED", "تعذر فك الانحناء: ${t.message}", t)
+            } finally {
+                try { out?.recycle() } catch (t: Throwable) {}
+                try { src?.recycle() } catch (t: Throwable) {}
+            }
+        }.start()
+    }
+
+    // ---------- optional visual-understanding pack (LFM2.5-VL) ----------
+
+    @ReactMethod
+    fun visionStatus(promise: Promise) {
+        try { promise.resolve(VisionPack.statusMap(reactContext)) }
+        catch (t: Throwable) { promise.reject("VISION_STATUS_FAILED", t.message, t) }
+    }
+
+    @ReactMethod
+    fun visionDownload(promise: Promise) {
+        Thread {
+            try {
+                VisionPack.download(reactContext) { downloaded, total, fileKey ->
+                    try {
+                        val params = Arguments.createMap().apply {
+                            putDouble("downloaded", downloaded.toDouble())
+                            putDouble("total", total.toDouble())
+                            putDouble("percent", if (total > 0) downloaded * 100.0 / total else -1.0)
+                            putString("file", fileKey)
+                        }
+                        reactContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                            .emit("VisionDownloadProgress", params)
+                    } catch (e: Exception) { /* JS may not be listening */ }
                 }
-            } catch (t: Throwable) { promise.reject("DEWARP_FAILED", t.message, t) }
+                promise.resolve(VisionPack.statusMap(reactContext))
+            } catch (t: Throwable) {
+                promise.reject("VISION_DOWNLOAD_FAILED", t.message, t)
+            }
+        }.start()
+    }
+
+    @ReactMethod
+    fun visionCancelDownload(promise: Promise) {
+        VisionPack.cancelDownload()
+        promise.resolve("cancel-requested")
+    }
+
+    @ReactMethod
+    fun visionDelete(promise: Promise) {
+        Thread {
+            try {
+                VisionPack.deletePack(reactContext)
+                promise.resolve(VisionPack.statusMap(reactContext))
+            } catch (t: Throwable) { promise.reject("VISION_DELETE_FAILED", t.message, t) }
+        }.start()
+    }
+
+    @ReactMethod
+    fun visionSetEnabled(enabled: Boolean, promise: Promise) {
+        try {
+            VisionPack.setEnabled(reactContext, enabled)
+            promise.resolve(VisionPack.statusMap(reactContext))
+        } catch (t: Throwable) { promise.reject("VISION_ENABLE_FAILED", t.message, t) }
+    }
+
+    /** Downscaled JPEG copy of a page for the vision model. */
+    @ReactMethod
+    fun visionPrepareImage(path: String, promise: Promise) {
+        Thread {
+            try { promise.resolve(VisionPack.prepareImage(reactContext, path)) }
+            catch (t: Throwable) { promise.reject("VISION_PREPARE_FAILED", t.message, t) }
         }.start()
     }
 

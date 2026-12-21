@@ -334,20 +334,45 @@ object ScanProcessing {
         return out
     }
 
-    fun loadBitmap(path: String, maxDim: Int = 4200): Bitmap {
+    /**
+     * Decode with an EXACT cap (v4.10): power-of-two sampling alone
+     * left the long side anywhere in [maxDim, 2*maxDim) — a 3200 cap
+     * really decoded up to 6399px, which OOM-failed dewarp/filter on
+     * the phone. Now sampling bounds the decode peak, then an exact
+     * scale enforces maxDim and (when > 0) maxPixels precisely.
+     */
+    fun loadBitmap(path: String, maxDim: Int = 4200, maxPixels: Long = 0L): Bitmap {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, opts)
         var sample = 1
         while (max(opts.outWidth, opts.outHeight) / (sample * 2) >= maxDim) sample *= 2
         val o2 = BitmapFactory.Options().apply { inSampleSize = sample }
         val decoded = BitmapFactory.decodeFile(path, o2) ?: throw IllegalArgumentException("صورة غير صالحة")
-        return try {
+        val oriented = try {
             val orientation = FileInputStream(path).use { input ->
                 ExifInterface(input).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
             }
             applyExifOrientation(decoded, orientation)
         } catch (e: Exception) { decoded }
+        return capBitmap(oriented, maxDim, maxPixels)
+    }
+
+    /** Exact downscale so long side <= [maxDim] and pixels <= [maxPixels] (0 = no pixel cap). */
+    fun capBitmap(src: Bitmap, maxDim: Int, maxPixels: Long = 0L): Bitmap {
+        var scale = 1.0
+        val longSide = max(src.width, src.height)
+        if (maxDim > 0 && longSide > maxDim) scale = min(scale, maxDim.toDouble() / longSide)
+        val pixels = src.width.toLong() * src.height.toLong()
+        if (maxPixels > 0 && pixels > maxPixels) {
+            scale = min(scale, kotlin.math.sqrt(maxPixels.toDouble() / pixels.toDouble()))
+        }
+        if (scale >= 1.0) return src
+        val nw = max(1, (src.width * scale).toInt())
+        val nh = max(1, (src.height * scale).toInt())
+        val out = Bitmap.createScaledBitmap(src, nw, nh, true)
+        if (out !== src) src.recycle()
+        return out
     }
 
     fun saveBitmap(context: Context, bmp: Bitmap, prefix: String): String {

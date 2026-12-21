@@ -6,6 +6,10 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, {Circle, Defs, LinearGradient, Path, Polyline, Rect, Stop} from 'react-native-svg';
+import {
+  VISION_TASKS, VisionStatus, VisionTask, releaseVision, runVisionTask,
+  stopVision, visionStatus,
+} from './vision';
 
 I18nManager.allowRTL(true);
 
@@ -47,7 +51,7 @@ const CAM_MODES = [
   ['book', 'book', 'كتاب', 'افتح الكتاب على صفحتين متقابلتين'],
   ['qr', 'barcode', 'QR', 'وجّه الكاميرا على الكود'],
 ] as const;
-const APP_VERSION = '4.9.2';
+const APP_VERSION = '4.10.0';
 const UPDATE_REPO = 'Ibhamada0/advanced-cam-scan';
 function compareVersions(a: string, b: string): number {
   const pa = a.replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
@@ -208,6 +212,7 @@ function Icon({name, size = 22, color = '#12211D', sw = 1.9}: {name: string; siz
     refresh: (<><Path d="M20 12a8 8 0 1 1-2.3-5.6" /><Path d="M20 3v5h-5" /></>),
     shield: (<><Path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" /><Path d="M9 12l2 2 4-4" /></>),
     table: (<><Rect x="3" y="4" width="18" height="16" rx="2" /><Path d="M3 10h18M3 15h18M9 4v16M15 4v16" /></>),
+    eye: (<><Path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><Circle cx="12" cy="12" r="3" /></>),
   };
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
@@ -466,6 +471,14 @@ export default function App() {
   const [renameText, setRenameText] = useState('');
   const [newFolder, setNewFolder] = useState('');
   const [ocrText, setOcrText] = useState<string | null>(null);
+  // v4.10: optional visual-understanding pack (LFM2.5-VL-450M).
+  const [vision, setVision] = useState<VisionStatus | null>(null);
+  const [visionProgress, setVisionProgress] = useState<{downloaded: number; total: number; percent: number} | null>(null);
+  const [visionSheetPath, setVisionSheetPath] = useState<string | null>(null);
+  const [visionTask, setVisionTask] = useState<VisionTask>('understand');
+  const [visionQuestion, setVisionQuestion] = useState('');
+  const [visionResult, setVisionResult] = useState('');
+  const [visionRunning, setVisionRunning] = useState(false);
   const [autoEnhance, setAutoEnhance] = useState(false);
   const [autoEnhanceScanned, setAutoEnhanceScanned] = useState(false);
   const [defaultPageSize, setDefaultPageSize] = useState('A4');
@@ -640,6 +653,94 @@ export default function App() {
     });
     return () => sub.remove();
   }, []);
+
+  const refreshVision = useCallback(async () => {
+    const st = await visionStatus();
+    if (st) setVision(st);
+    return st;
+  }, []);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('VisionDownloadProgress', (e: any) => {
+      setVisionProgress({
+        downloaded: Number(e?.downloaded) || 0,
+        total: Number(e?.total) || 0,
+        percent: Math.max(0, Math.min(100, Number(e?.percent) || 0)),
+      });
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (screen === 'settings' || screen === 'about') { refreshVision(); }
+  }, [screen, refreshVision]);
+
+  const downloadVisionPack = useCallback(async () => {
+    setVisionProgress({downloaded: vision?.downloadedBytes || 0, total: vision?.totalApproxBytes || 0, percent: 0});
+    try {
+      const st = await Native.visionDownload();
+      setVision(st);
+      showToast('اتنزّلت حزمة الفهم البصري واتحقق من بصمتها — فعّلها من المفتاح');
+    } catch (e: any) {
+      Alert.alert('تعذر تنزيل الحزمة', String(e?.message || e));
+      refreshVision();
+    } finally { setVisionProgress(null); }
+  }, [vision, refreshVision, showToast]);
+
+  const deleteVisionPack = useCallback(() => {
+    Alert.alert('حذف حزمة الفهم البصري', 'سيتم حذف النموذج (حوالي 317MB) من الجهاز. تقدر تنزّله تاني أي وقت من الإعدادات.', [
+      {text: 'إلغاء', style: 'cancel'},
+      {text: 'حذف', style: 'destructive', onPress: async () => {
+        await releaseVision();
+        try { setVision(await Native.visionDelete()); showToast('اتحذفت حزمة الفهم البصري'); }
+        catch (e: any) { Alert.alert('تعذر الحذف', String(e?.message || e)); }
+      }},
+    ]);
+  }, [showToast]);
+
+  const toggleVision = useCallback(async () => {
+    if (!vision?.installed) { showToast('نزّل الحزمة الأول'); return; }
+    try {
+      const next = !vision.enabled;
+      setVision(await Native.visionSetEnabled(next));
+      if (!next) await releaseVision();
+      showToast(next ? 'اتفعّل الفهم البصري الذكي' : 'اتوقف الفهم البصري الذكي');
+    } catch (e: any) { Alert.alert('تعذر التفعيل', String(e?.message || e)); }
+  }, [vision, showToast]);
+
+  const openVision = useCallback(async (path: string) => {
+    const st = await refreshVision();
+    if (!st?.arm64) { Alert.alert('الفهم البصري الذكي', 'يحتاج معالج arm64 (64-بت) — جهازك الحالي غير مدعوم.'); return; }
+    if (!st.installed || !st.enabled) {
+      Alert.alert('الفهم البصري الذكي',
+        !st.installed
+          ? 'الحزمة الاختيارية (حوالي 317MB) لسه ما اتنزلتش. نزّلها مرة واحدة من الإعدادات وتشتغل بعدها أوفلاين بالكامل.'
+          : 'فعّل «الفهم البصري الذكي» من الإعدادات الأول.',
+        [{text: 'إلغاء', style: 'cancel'}, {text: 'الإعدادات', onPress: () => setScreen('settings')}]);
+      return;
+    }
+    setVisionResult('');
+    setVisionQuestion('');
+    setVisionTask('understand');
+    setVisionSheetPath(path);
+  }, [refreshVision]);
+
+  const runVision = useCallback(async () => {
+    if (!visionSheetPath || visionRunning) return;
+    setVisionRunning(true);
+    setVisionResult('');
+    let streamed = '';
+    try {
+      const text = await runVisionTask(visionSheetPath, visionTask, visionQuestion, tok => {
+        streamed += tok;
+        setVisionResult(streamed);
+      });
+      setVisionResult(text);
+    } catch (e: any) {
+      setVisionResult('');
+      Alert.alert('تعذر الفهم البصري', String(e?.message || e));
+    } finally { setVisionRunning(false); }
+  }, [visionSheetPath, visionRunning, visionTask, visionQuestion]);
 
   useEffect(() => {
     const timer = setTimeout(() => { checkForUpdates(false); }, 2500);
@@ -1597,19 +1698,23 @@ export default function App() {
   }, [camSel]); // eslint-disable-line react-hooks/exhaustive-deps
   const applyReviewFilter = async (key: string) => {
     if (!camPages.length || camBusy) return;
-    setReviewFilter(key);
     setCamBusy(true);
     try {
+      // Atomic (v4.10): compute every result first; page fields and
+      // the selected-filter state change only after full success, so
+      // a failure never leaves a half-filtered page or a lying UI.
       if (applyAllFilters) {
         const next: CamPage[] = [];
         for (const pg of camPages) next.push(await applyReviewFilterTo(pg, key));
         setCamPages(next);
+        setReviewFilter(key);
         showToast(`طُبّق الفلتر على كل الصفحات (${next.length})`);
       } else {
         const updated = await applyReviewFilterTo(camPages[camSel], key);
         setCamPages(prev => prev.map((pg, i) => i === camSel ? updated : pg));
+        setReviewFilter(key);
       }
-    } catch (e: any) { Alert.alert('تعذر تطبيق الفلتر', String(e?.message || e)); }
+    } catch (e: any) { Alert.alert('تعذر تطبيق الفلتر — الصفحة كما هي', String(e?.message || e)); }
     finally { setCamBusy(false); }
   };
   const rotateReviewPage = async () => {
@@ -2321,6 +2426,67 @@ export default function App() {
         </Text>
       </View>
       <View style={s.infoCard}>
+        <Text style={s.infoTitle}>فهم بصري ذكي (اختياري)</Text>
+        <Text style={s.infoText}>
+          نموذج LFM2.5-VL-450M من Liquid AI لفهم الصفحة والتلخيص والترجمة واستخراج البيانات
+          والإجابة عن أسئلة عنها — زيادة على النماذج الموجودة، مش بديل عنها. الحزمة حوالي 317MB
+          بتتنزّل مرة واحدة باختيارك (مش داخل التطبيق) وبعدها بتشتغل أوفلاين بالكامل على
+          معالجات arm64، مع التحقق من بصمة SHA256 الرسمية قبل التثبيت.
+        </Text>
+        <Text style={[s.infoText, {marginTop: 8}]}>
+          {!vision ? 'جارٍ قراءة حالة الحزمة…'
+            : !vision.arm64 ? 'جهازك الحالي مش arm64 — الحزمة غير مدعومة عليه.'
+            : vision.installed
+              ? `الحزمة منزّلة على الجهاز (${fmtMB(vision.installedBytes)})${vision.verified ? ' وبصمتها متحققة ✓' : ''} — ${vision.enabled ? 'مفعّلة' : 'غير مفعّلة'}.`
+              : vision.downloadedBytes > 0
+                ? `اتنزّل ${fmtMB(vision.downloadedBytes)} من حوالي ${fmtMB(vision.totalApproxBytes)} — تقدر تستأنف من نفس المكان.`
+                : `لسه ما اتنزلتش — الحجم حوالي ${fmtMB(vision.totalApproxBytes)}.`}
+        </Text>
+        {visionProgress ? (
+          <View style={{marginTop: 12}}>
+            <View style={{height: 10, borderRadius: 5, backgroundColor: t.soft, overflow: 'hidden'}}>
+              <View style={{height: 10, borderRadius: 5, backgroundColor: t.primary,
+                width: `${Math.max(2, Math.min(100, visionProgress.percent))}%`}} />
+            </View>
+            <Text style={[s.infoText, {marginTop: 7}]}>
+              جارٍ التنزيل… {fmtMB(visionProgress.downloaded)} من حوالي {fmtMB(visionProgress.total)} ({Math.floor(visionProgress.percent)}٪)
+            </Text>
+            <Pressable style={[s.ghostBtn, {marginTop: 10}]}
+              onPress={() => Native.visionCancelDownload().catch(() => {})}>
+              <Text style={{color: t.text, fontWeight: '800'}}>إلغاء التنزيل (الاستئناف محفوظ)</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={{gap: 9, marginTop: 12}}>
+            {!vision?.installed ? (
+              <Pressable style={[s.primaryBtn, {justifyContent: 'center', marginTop: 0}]}
+                onPress={downloadVisionPack}>
+                <Icon name="download" size={18} color="#fff" />
+                <Text style={s.primaryBtnText}>
+                  {vision && vision.downloadedBytes > 0 ? 'استئناف تنزيل الحزمة' : 'تنزيل الحزمة (حوالي 317MB)'}
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable style={[s.primaryBtn, {justifyContent: 'center', marginTop: 0}]}
+                onPress={toggleVision}>
+                <Icon name="eye" size={18} color="#fff" />
+                <Text style={s.primaryBtnText}>{vision.enabled ? 'إيقاف الفهم البصري' : 'تفعيل الفهم البصري'}</Text>
+              </Pressable>
+            )}
+            {vision?.installed || (vision && vision.downloadedBytes > 0) ? (
+              <Pressable style={[s.ghostBtn, {}]} onPress={deleteVisionPack}>
+                <Text style={{color: t.danger, fontWeight: '800'}}>حذف الحزمة من الجهاز</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        )}
+        <Text style={[s.infoText, {marginTop: 10}]}>
+          تنبيه: النموذج صغير وسريع لكنه ممكن يغلط في الأرقام والأسماء — راجع أي رقم مهم
+          ضد استخراج النص OCR أو الصورة الأصلية قبل الاعتماد عليه. ترخيص النموذج:
+          LFM Open License v1.0 من Liquid AI، والمحرك llama.rn بترخيص MIT.
+        </Text>
+      </View>
+      <View style={s.infoCard}>
         <Text style={s.infoTitle}>لغة استخراج النص OCR</Text>
         <Text style={s.infoText}>عربي وإنجليزي بنموذج PP-OCRv5 الذكي أوفلاين على الجهاز بدون إنترنت.</Text>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
@@ -2482,6 +2648,24 @@ export default function App() {
           تعمل أوفلاين بالكامل بمحرك TensorFlow Lite: LCNet100 (حوالي 2.4MB) للتحديد الحي السريع،
           FastViT-T8 (حوالي 3.6MB) للتوازن، وFastViT-SA24 الأقوى (حوالي 25MB) للقص النهائي،
           مع اختيار الوضع من الإعدادات ومحرك كشف كلاسيكي احتياطي عند ضعف الثقة. فك انحناء الصفحات المنحنية بنموذج AADD (AAAI 2026، MIT، حوالي 7.6MB TFLite) مع UVDoc من PaddlePaddle (Apache-2.0) احتياطيًا، أوفلاين بالكامل. لا صور تُرفع لأي خادم.
+        </Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>الفهم البصري الذكي والتراخيص</Text>
+        <Text style={s.infoText}>
+          اختياري من الإعدادات: نموذج LFM2.5-VL-450M من Liquid AI (حوالي 317MB، يتنزّل مرة
+          واحدة ببصمة SHA256 رسمية ومش داخل التطبيق) لفهم الصفحة والتلخيص والترجمة واستخراج
+          البيانات والأسئلة، أوفلاين بالكامل على arm64 بمحرك llama.rn (MIT) المبني على
+          llama.cpp (MIT). ترخيص النموذج: LFM Open License v1.0 من Liquid AI. النموذج صغير
+          وممكن يغلط في الأرقام — راجعها ضد OCR أو الأصل.
+        </Text>
+      </View>
+      <View style={s.infoCard}>
+        <Text style={s.infoTitle}>جديد في 4.10</Text>
+        <Text style={s.infoText}>
+          فهم بصري ذكي اختياري (LFM2.5-VL-450M) من الإعدادات، وإصلاح شامل لفك الانحناء:
+          سقف أبعاد دقيق، استدلال CPU أولًا مع إعادة محاولة عند الشبكة غير السليمة،
+          تدوير الصفحات الأفقية تلقائيًا، ورسالة سبب واضحة عند أي فشل.
         </Text>
       </View>
       <View style={s.infoCard}>
@@ -2845,6 +3029,7 @@ export default function App() {
           <ToolBtn icon="rotateR" label="تدوير" onPress={() => rotate(90)} />
           <ToolBtn icon="rotateL" label="عكس" onPress={() => rotate(-90)} />
           <ToolBtn icon="text" label="استخراج نص" onPress={runOcr} />
+          <ToolBtn icon="eye" label="فهم بصري ذكي" onPress={() => openVision(path)} />
           <ToolBtn icon="download" label="حفظ بالمعرض" onPress={async () => {
             try { await Native.saveToGallery(path); showToast('حُفظت الصورة في المعرض'); }
             catch (e: any) { Alert.alert('تعذر الحفظ', String(e?.message || e)); }
@@ -2859,7 +3044,9 @@ export default function App() {
               const out: string = await Native.dewarpPage(path);
               await replacePage(doc, pageIdx, out);
               showToast('تم فك الانحناء — تقدر تتراجع');
-            } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
+            } catch (e: any) {
+              Alert.alert('تعذر فك الانحناء — الصفحة كما هي', String(e?.message || e));
+            }
             finally { setBusy(''); }
           }} />
           <ToolBtn icon="wand" label="ظل ذكي AI" onPress={async () => {
@@ -2923,7 +3110,9 @@ export default function App() {
           const updated = await applyReviewFilterTo({...pg, basePath: base, corners: []}, pg.filter || 'original');
           setCamPages(prev => prev.map((x, i) => i === camSel ? updated : x));
           showToast('تم فك انحناء الصفحة');
-        } catch (e) { showToast('تعذر فك الانحناء — الصفحة كما هي'); }
+        } catch (e: any) {
+          Alert.alert('تعذر فك الانحناء — الصفحة كما هي', String(e?.message || e));
+        }
         finally { setCamBusy(false); }
       }},
       {icon: 'wand', label: 'ظل ذكي AI', group: 'تحرير الصفحة', action: async () => {
@@ -2947,6 +3136,7 @@ export default function App() {
         }});
       }},
       {icon: 'text', label: 'استخراج نص', group: 'نص وتوقيع', action: ocrReviewPage},
+      {icon: 'eye', label: 'فهم بصري ذكي', group: 'نص وتوقيع', action: () => { if (pg) openVision(pg.path); }},
       {icon: 'signature', label: 'توقيع', group: 'نص وتوقيع', action: () => { setDrawTarget('review'); setStrokes([]); setDrawMode('signature'); }},
       {icon: 'layers', label: 'علامة مائية', group: 'نص وتوقيع', action: () => { setDrawTarget('review'); setWatermarkText(defaultWatermark); setShowWatermark(true); }},
       {icon: 'grid', label: 'إدارة الصفحات', group: 'الصفحات', action: () => setShowManagePages(true)},
@@ -3879,6 +4069,65 @@ export default function App() {
             }}>
               <Icon name="copy" size={19} color="#fff" /><Text style={s.primaryBtnText}>نسخ النص</Text>
             </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={visionSheetPath !== null} transparent animationType="slide"
+        onRequestClose={() => { if (!visionRunning) setVisionSheetPath(null); }}>
+        <View style={s.modalBackdrop}>
+          <View style={[s.modalCard, {maxHeight: '86%'}]}>
+            <View style={{flexDirection: 'row', alignItems: 'center'}}>
+              <Text style={[s.modalTitle, {flex: 1}]}>فهم بصري ذكي</Text>
+              <Pressable onPress={() => { if (!visionRunning) setVisionSheetPath(null); }}>
+                <Icon name="x" size={21} color={t.sub} />
+              </Pressable>
+            </View>
+            <Text style={s.infoText}>
+              LFM2.5-VL-450M على جهازك أوفلاين بالكامل. راجع الأرقام المهمة ضد OCR أو الأصل.
+            </Text>
+            <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
+              {VISION_TASKS.map(task => (
+                <Chip key={task.key} label={task.label} active={visionTask === task.key}
+                  onPress={() => setVisionTask(task.key)} />
+              ))}
+              <Chip label="سؤال حر" active={visionTask === 'ask'} onPress={() => setVisionTask('ask')} />
+            </View>
+            {visionTask === 'ask' ? (
+              <TextInput value={visionQuestion} onChangeText={setVisionQuestion}
+                placeholder="اسأل عن الصفحة… مثال: ما تاريخ هذا المستند؟"
+                placeholderTextColor={t.sub} style={[s.modalInput, {marginTop: 12}]} />
+            ) : null}
+            <ScrollView style={{marginTop: 12, minHeight: 90}}>
+              {visionRunning && !visionResult ? (
+                <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14}}>
+                  <ActivityIndicator color={t.primary} />
+                  <Text style={s.infoText}>النموذج بيقرأ الصفحة على الجهاز… أول مرة ممكن تاخد وقت أطول.</Text>
+                </View>
+              ) : null}
+              {visionResult ? <Text selectable style={s.ocrText}>{visionResult}</Text> : null}
+            </ScrollView>
+            <View style={{flexDirection: 'row', gap: 10, marginTop: 14}}>
+              {visionRunning ? (
+                <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={() => stopVision()}>
+                  <Text style={{color: t.danger, fontWeight: '800'}}>إيقاف</Text>
+                </Pressable>
+              ) : (
+                <Pressable style={[s.primaryBtn, {flex: 1, justifyContent: 'center', marginTop: 0}]}
+                  onPress={runVision}>
+                  <Icon name="eye" size={18} color="#fff" />
+                  <Text style={s.primaryBtnText}>تشغيل</Text>
+                </Pressable>
+              )}
+              {visionResult && !visionRunning ? (
+                <Pressable style={[s.ghostBtn, {flex: 1}]} onPress={async () => {
+                  await Native.setClipboard(visionResult).catch(() => {});
+                  showToast('نُسخت النتيجة');
+                }}>
+                  <Text style={{color: t.text, fontWeight: '800'}}>نسخ النتيجة</Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </View>
       </Modal>
